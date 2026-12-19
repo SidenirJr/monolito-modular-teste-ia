@@ -1,0 +1,16 @@
+# Uma única imagem serve tanto para o Monólito Unificado quanto para cada Domínio Escalado!
+FROM node:24-alpine
+
+WORKDIR /app
+
+COPY package.json tsconfig.json ./
+COPY src ./src
+
+ENV HOST=0.0.0.0
+ENV PORT=3000
+ENV ENABLED_MODULES=all
+ENV DATA_DIR=/app/data
+
+EXPOSE 3000
+
+CMD ["node", "src/main.ts"]

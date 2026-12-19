@@ -1,0 +1,69 @@
+# Demonstração de Escalabilidade Independente por Domínio usando a MESMA base de código e imagem Docker.
+#
+# Exemplo: escalar apenas o domínio de estoque para 3 réplicas:
+#   docker compose -f docker-compose.scaled.yml up --build --scale inventory=3
+
+services:
+  gateway:
+    build: .
+    ports:
+      - "3000:3000"
+    environment:
+      HOST: "0.0.0.0"
+      PORT: "3000"
+      ENABLED_MODULES: "gateway"
+      INSTANCE_ID: "gateway-edge"
+      INVENTORY_SERVICE_URL: "http://inventory:3001"
+      FINANCE_SERVICE_URL: "http://finance:3002"
+      ORDERS_SERVICE_URL: "http://orders:3003"
+    depends_on:
+      - inventory
+      - finance
+      - orders
+
+  inventory:
+    build: .
+    expose:
+      - "3001"
+    environment:
+      HOST: "0.0.0.0"
+      PORT: "3001"
+      ENABLED_MODULES: "inventory"
+      DATA_DIR: "/app/data"
+      EVENT_PEER_URLS: "http://orders:3003"
+    volumes:
+      - inventory_data:/app/data
+
+  finance:
+    build: .
+    expose:
+      - "3002"
+    environment:
+      HOST: "0.0.0.0"
+      PORT: "3002"
+      ENABLED_MODULES: "finance"
+      DATA_DIR: "/app/data"
+    volumes:
+      - finance_data:/app/data
+
+  orders:
+    build: .
+    expose:
+      - "3003"
+    environment:
+      HOST: "0.0.0.0"
+      PORT: "3003"
+      ENABLED_MODULES: "orders"
+      DATA_DIR: "/app/data"
+      INVENTORY_SERVICE_URL: "http://inventory:3001"
+      FINANCE_SERVICE_URL: "http://finance:3002"
+    volumes:
+      - orders_data:/app/data
+    depends_on:
+      - inventory
+      - finance
+
+volumes:
+  inventory_data:
+  finance_data:
+  orders_data:

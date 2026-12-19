@@ -1,0 +1,17 @@
+services:
+  monolith:
+    build: .
+    container_name: erp-monolith
+    ports:
+      - "3000:3000"
+    environment:
+      HOST: "0.0.0.0"
+      PORT: "3000"
+      ENABLED_MODULES: "all"
+      DATA_DIR: "/app/data"
+      INSTANCE_ID: "monolith-1"
+    volumes:
+      - monolith_data:/app/data
+
+volumes:
+  monolith_data:
