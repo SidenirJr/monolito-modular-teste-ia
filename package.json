@@ -1,0 +1,47 @@
+{
+  "name": "monolito-modular-teste-ia",
+  "version": "1.0.0",
+  "description": "Referência prática de Monólito Modular com escalabilidade independente por domínio e documentação otimizada para agentes de IA.",
+  "type": "module",
+  "engines": {
+    "node": ">=24.0.0"
+  },
+  "scripts": {
+    "start": "node src/main.ts",
+    "start:monolith": "ENABLED_MODULES=all PORT=3000 node src/main.ts",
+    "start:inventory": "ENABLED_MODULES=inventory PORT=3001 node src/main.ts",
+    "start:finance": "ENABLED_MODULES=finance PORT=3002 node src/main.ts",
+    "start:orders": "ENABLED_MODULES=orders PORT=3003 INVENTORY_SERVICE_URL=http://127.0.0.1:3001 FINANCE_SERVICE_URL=http://127.0.0.1:3002 node src/main.ts",
+    "start:gateway": "ENABLED_MODULES=gateway PORT=3000 INVENTORY_SERVICE_URL=http://127.0.0.1:3001 FINANCE_SERVICE_URL=http://127.0.0.1:3002 ORDERS_SERVICE_URL=http://127.0.0.1:3003 node src/main.ts",
+    "lint": "biome lint .",
+    "lint:fix": "biome check --write .",
+    "format": "biome format --write .",
+    "format:check": "biome format .",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test tests/architecture/*.test.ts tests/unit/*.test.ts tests/integration/*.test.ts tests/scaling/*.test.ts",
+    "test:unit": "node --test tests/unit/*.test.ts",
+    "test:arch": "node --test tests/architecture/*.test.ts",
+    "test:integration": "node --test tests/integration/*.test.ts",
+    "test:scaling": "node --test tests/scaling/*.test.ts",
+    "test:e2e": "playwright test",
+    "test:all": "npm run test && npm run test:e2e",
+    "quality": "npm run lint && npm run format:check && npm run typecheck && npm run test:all",
+    "demo:monolith": "node scripts/demo-monolith.ts",
+    "demo:scaled": "node scripts/demo-scaled.ts"
+  },
+  "keywords": [
+    "modular-monolith",
+    "ddd",
+    "clean-architecture",
+    "independent-scaling",
+    "ai-agents",
+    "typescript"
+  ],
+  "license": "MIT",
+  "devDependencies": {
+    "@biomejs/biome": "^2.6.11",
+    "@playwright/test": "^1.66.1",
+    "@types/node": "^26.6.12",
+    "typescript": "^7.1.2"
+  }
+}
