@@ -1,0 +1,16 @@
+---
+description: Regras arquiteturais do Monólito Modular e descoberta de Skills
+alwaysApply: true
+---
+
+# Regras do Projeto (Cursor)
+
+Siga rigorosamente todas as invariantes arquiteturais definidas em `AGENTS.md` na raiz do repositório:
+
+1. **Fronteira estrita entre módulos**: nunca importe arquivos internos (`domain/`, `application/`, `infrastructure/`, `index.ts`) de outro módulo; use exclusivamente `src/modules/<modulo>/public/`.
+2. **Isolamento de dados**: cada módulo usa exclusivamente seu próprio banco SQLite (`inventory.db`, `finance.db`, `orders.db`).
+3. **Domínio puro**: `domain/` nunca importa SQLite, HTTP, `platform/` ou `infrastructure/`.
+4. **Paridade In-Process ↔ HTTP RPC**: toda mudança em `public/contract.ts` deve atualizar simultaneamente `application/*-service.ts`, `infrastructure/http-controller.ts` (`/_internal/*`) e `public/http-client.ts`.
+5. **Contexto mínimo**: ao atuar em um único domínio, leia `AGENTS.md` e apenas o `src/modules/<modulo>/MODULE.md` correspondente.
+6. **Skills instaladas**: consulte `.cursor/skills/` (symlink para `.agents/skills/`) para fluxos como `tlc-spec-driven`, `tlc-spec-lean`, `evolutionary-modular-architecture`, `tactical-ddd`, `coupling-analysis`, `create-adr`, `the-judge` e `playwright-skill`.
+7. **Quality Gate obrigatório**: execute `npm run quality` antes de finalizar qualquer tarefa.
