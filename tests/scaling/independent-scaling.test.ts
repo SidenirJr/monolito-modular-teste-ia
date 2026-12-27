@@ -176,6 +176,14 @@ describe('Escalabilidade Independente por Domínio', () => {
       `${fin.url}/api/finance/accounts/cust_carlos`,
     );
     assert.equal(balanceCheck.data.data.balanceCents, 30000);
+
+    const metrics = await (await fetch(`${ord.url}/metrics`)).text();
+    const charge = 'kind="rpc",operation="orders → finance / charge-order"';
+    assert.ok(metrics.includes(`erp_request_duration_seconds_count{${charge}} 2\n`));
+    assert.ok(metrics.includes(`erp_request_errors_total{${charge}} 0\n`));
+    assert.ok(metrics.includes('erp_events_total{event="orders.compensated"} 1\n'));
+    assert.doesNotMatch(metrics, /finance.payment_declined|cust_carlos/);
+    assert.equal((await fetch(`${gw.url}/metrics`)).status, 404);
   });
 
   it('suporta modo Híbrido: apenas o domínio Finance isolado em outro processo enquanto Inventory + Orders rodam juntos', async () => {

@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Finance • Relatórios do k6</title>
+<style>
+body{font:16px/1.55 system-ui;color:#172d44;background:#f1f5fa;margin:6vh auto;padding:0 5%;max-width:900px}
+h1{font-size:clamp(28px,5vw,42px);letter-spacing:-.04em;margin:.3em 0}
+strong{color:#006f65}a{color:#154db0}code{background:#e0e9f6;padding:3px 6px;border-radius:4px}
+main{background:white;border-radius:16px;padding:2% 4%;margin:32px 0}
+main a{display:block;padding:12px 0;border-top:1px solid #dae1ec;overflow-wrap:anywhere}
+small{color:#45566e}
+</style>
+</head>
+<body>
+<strong>FINANCE · k6</strong>
+<h1>Resultados dos testes de carga</h1>
+<p>Sem transmissão ao vivo. Execute <code>npm run load:simulate</code> e atualize esta página quando o k6 iniciar.</p>
+<main>
+<h2>Comparativos</h2><div id="compare"></div>
+<h2>Execuções individuais</h2><div id="runs"></div>
+</main>
+<a href="/reports/">Todos os arquivos HTML e JSON</a>
+<script>
+async function showReports() {
+  const response = await fetch('/reports/', {headers: {Accept: 'application/json'}});
+  const files = (await response.json()).filter(file=>file.name.endsWith('.html')).sort((a,b)=>Date.parse(b.mod_time)-Date.parse(a.mod_time));
+  for (const file of files) {
+    const comparison = /^compare-\d+-\d+\.html$/.test(file.name);
+    const match = file.name.match(/-(read|deposit|simulation)-(\d+)x/);
+    const link = document.createElement('a');
+    link.href = `/reports/${encodeURIComponent(file.name)}`;
+    const modes = { read: 'Consultas', deposit: 'Depósitos', simulation: 'Simulação de loja' };
+    const label = comparison ? 'Consultas e depósitos' : match ? `${modes[match[1]]} · ${match[2]}× Finance` : file.name;
+    link.textContent = `${label} — ${new Date(file.mod_time).toLocaleString('pt-BR')}`;
+    document.getElementById(comparison?'compare':'runs').append(link);
+  }
+  for (const section of document.querySelectorAll('main div')) {
+    if(!section.childElementCount) section.textContent='Nenhum relatório disponível.';
+  }
+}
+showReports();
+</script>
+</body></html>

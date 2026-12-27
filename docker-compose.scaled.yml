@@ -40,6 +40,8 @@ services:
       - orders
 
   inventory:
+    labels:
+      erp.metrics.port: "3001"
     build: .
     expose:
       - "3001"
@@ -54,6 +56,8 @@ services:
         condition: service_healthy
 
   finance:
+    labels:
+      erp.metrics.port: "3002"
     build: .
     expose:
       - "3002"
@@ -81,6 +85,8 @@ services:
       retries: 30
 
   orders:
+    labels:
+      erp.metrics.port: "3003"
     build: .
     expose:
       - "3003"

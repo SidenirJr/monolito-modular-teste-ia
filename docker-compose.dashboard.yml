@@ -1,0 +1,11 @@
+name: finance-dashboard
+services:
+  dashboard:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${DASHBOARD_PORT:-5665}:8080"
+    volumes:
+      - ./docker/dashboard/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./docker/dashboard/index.html:/srv/index.html:ro
+      - ./load-results:/srv/reports:ro

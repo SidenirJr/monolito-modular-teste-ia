@@ -18,12 +18,15 @@ import type {
 export class HttpFinanceClient implements FinanceContract {
   private readonly baseUrl: string;
 
-  constructor(baseUrl: string) {
+  private readonly invoke: typeof invokeRemoteModuleRpc;
+
+  constructor(baseUrl: string, invoke = invokeRemoteModuleRpc) {
+    this.invoke = invoke;
     this.baseUrl = baseUrl;
   }
 
   createAccount(input: CreateAccountInput, ctx: ExecutionContext): Promise<AccountDto> {
-    return invokeRemoteModuleRpc<AccountDto>({
+    return this.invoke<AccountDto>({
       targetModule: 'finance',
       baseUrl: this.baseUrl,
       operation: 'create-account',
@@ -33,7 +36,7 @@ export class HttpFinanceClient implements FinanceContract {
   }
 
   getAccountByCustomer(customerId: string, ctx: ExecutionContext): Promise<AccountDto | null> {
-    return invokeRemoteModuleRpc<AccountDto | null>({
+    return this.invoke<AccountDto | null>({
       targetModule: 'finance',
       baseUrl: this.baseUrl,
       operation: 'get-account-by-customer',
@@ -43,7 +46,7 @@ export class HttpFinanceClient implements FinanceContract {
   }
 
   listAccounts(ctx: ExecutionContext): Promise<ReadonlyArray<AccountDto>> {
-    return invokeRemoteModuleRpc<ReadonlyArray<AccountDto>>({
+    return this.invoke<ReadonlyArray<AccountDto>>({
       targetModule: 'finance',
       baseUrl: this.baseUrl,
       operation: 'list-accounts',
@@ -53,7 +56,7 @@ export class HttpFinanceClient implements FinanceContract {
   }
 
   deposit(input: DepositInput, ctx: ExecutionContext): Promise<AccountDto> {
-    return invokeRemoteModuleRpc<AccountDto>({
+    return this.invoke<AccountDto>({
       targetModule: 'finance',
       baseUrl: this.baseUrl,
       operation: 'deposit',
@@ -63,7 +66,7 @@ export class HttpFinanceClient implements FinanceContract {
   }
 
   chargeOrder(input: ChargeOrderInput, ctx: ExecutionContext): Promise<PaymentDto> {
-    return invokeRemoteModuleRpc<PaymentDto>({
+    return this.invoke<PaymentDto>({
       targetModule: 'finance',
       baseUrl: this.baseUrl,
       operation: 'charge-order',
@@ -73,7 +76,7 @@ export class HttpFinanceClient implements FinanceContract {
   }
 
   refundPayment(paymentId: string, reason: string, ctx: ExecutionContext): Promise<PaymentDto> {
-    return invokeRemoteModuleRpc<PaymentDto>({
+    return this.invoke<PaymentDto>({
       targetModule: 'finance',
       baseUrl: this.baseUrl,
       operation: 'refund-payment',
@@ -86,7 +89,7 @@ export class HttpFinanceClient implements FinanceContract {
     customerId: string,
     ctx: ExecutionContext,
   ): Promise<ReadonlyArray<LedgerEntryDto>> {
-    return invokeRemoteModuleRpc<ReadonlyArray<LedgerEntryDto>>({
+    return this.invoke<ReadonlyArray<LedgerEntryDto>>({
       targetModule: 'finance',
       baseUrl: this.baseUrl,
       operation: 'list-ledger-entries',

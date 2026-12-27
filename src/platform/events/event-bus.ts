@@ -22,6 +22,7 @@ export interface HybridEventBusOptions {
    */
   remotePeerUrls?: string[];
   logger: Logger;
+  onPublish?: (eventType: string) => void;
 }
 
 /**
@@ -36,7 +37,10 @@ export class HybridEventBus implements EventBus {
   private readonly remotePeerUrls: string[];
   private readonly logger: Logger;
 
+  private readonly onPublish?: HybridEventBusOptions['onPublish'];
+
   constructor(options: HybridEventBusOptions) {
+    this.onPublish = options.onPublish;
     this.remotePeerUrls = Array.from(
       new Set((options.remotePeerUrls ?? []).map((url) => url.replace(/\/+$/, ''))),
     );
@@ -53,6 +57,7 @@ export class HybridEventBus implements EventBus {
   }
 
   async publish<TPayload = Record<string, unknown>>(event: DomainEvent<TPayload>): Promise<void> {
+    this.onPublish?.(event.eventType);
     this.publishedEvents.push(event as DomainEvent);
     this.logger.info('Publicando evento de domínio', {
       eventId: event.eventId,

@@ -149,5 +149,27 @@ describe('Integração: Modo Monólito Modular Unificado (ENABLED_MODULES=all)',
       `${url}/api/finance/accounts/cust_ana`,
     );
     assert.equal(finalAccount.data.data.balanceCents, 200000);
+
+    await fetch(`${url}/api/inventory/products/inexistente`);
+    const metrics = await (await fetch(`${url}/metrics`)).text();
+    assert.match(metrics, /erp_events_total{event="orders.created"} 2\n/);
+    for (const event of [
+      'orders.order_confirmed',
+      'orders.order_cancelled',
+      'orders.compensated',
+      'finance.payment_declined',
+      'finance.payment_approved',
+      'finance.payment_refunded',
+      'inventory.stock_released',
+      'orders.order_refunded',
+    ]) {
+      assert.ok(metrics.includes(`erp_events_total{event="${event}"} 1\n`), event);
+    }
+    assert.ok(
+      metrics.includes(
+        'erp_request_errors_total{kind="http",operation="GET /api/inventory/products/:sku"} 1\n',
+      ),
+    );
+    assert.doesNotMatch(metrics, /cust_ana|CADEIRA-ERGO|inexistente|kind="rpc"/);
   });
 });

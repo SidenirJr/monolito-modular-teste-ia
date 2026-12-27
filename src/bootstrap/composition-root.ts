@@ -2,15 +2,20 @@ import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { createFinanceModule, type FinanceModuleInstance } from '../modules/finance/index.ts';
 import type { FinanceContract } from '../modules/finance/public/contract.ts';
+import { FINANCE_EVENTS } from '../modules/finance/public/contract.ts';
 import { HttpFinanceClient } from '../modules/finance/public/http-client.ts';
 import { createInventoryModule, type InventoryModuleInstance } from '../modules/inventory/index.ts';
 import type { InventoryContract } from '../modules/inventory/public/contract.ts';
+import { INVENTORY_EVENTS } from '../modules/inventory/public/contract.ts';
 import { HttpInventoryClient } from '../modules/inventory/public/http-client.ts';
 import { createOrdersModule, type OrdersModuleInstance } from '../modules/orders/index.ts';
+import { ORDERS_EVENTS } from '../modules/orders/public/contract.ts';
 import { type EventBus, HybridEventBus } from '../platform/events/event-bus.ts';
 import { HttpRouter } from '../platform/http/router.ts';
 import { createLogger, type Logger } from '../platform/logger.ts';
+import { Metrics } from '../platform/metrics.ts';
 import type { DomainModule } from '../platform/module.ts';
+import { invokeRemoteModuleRpc, type RpcCallOptions } from '../platform/transport/rpc-client.ts';
 import { DOMAIN_MODULE_NAMES, type DomainEvent, type DomainModuleName } from '../shared/types.ts';
 import { type AppConfig, type DeploymentMode, detectDeploymentMode } from './config.ts';
 import { renderDashboardHtml } from './dashboard-ui.ts';
@@ -55,8 +60,15 @@ export function createApplication(config: AppConfig): RunningApplication {
     { silent: config.logSilent },
   );
 
-  const router = new HttpRouter(logger);
+  const events = {
+    orders: [...Object.values(ORDERS_EVENTS), 'orders.created', 'orders.compensated'],
+    inventory: Object.values(INVENTORY_EVENTS),
+    finance: Object.values(FINANCE_EVENTS),
+  };
+  const metrics = new Metrics(config.enabledModules.flatMap((name): string[] => events[name]));
+  const router = new HttpRouter(logger, metrics);
   const eventBus = new HybridEventBus({
+    onPublish: (event) => metrics.recordEvent(event),
     remotePeerUrls: [...config.eventPeerUrls],
     logger,
   });
@@ -103,8 +115,8 @@ export function createApplication(config: AppConfig): RunningApplication {
 
   // 2. Inicializa módulo Orquestrador (Orders), resolvendo dependências com Transparência de Localização
   if (config.enabledModules.includes('orders')) {
-    const inventoryClient = resolveInventoryContract(inventoryModule, config);
-    const financeClient = resolveFinanceContract(financeModule, config);
+    const inventoryClient = resolveInventoryContract(inventoryModule, config, metrics);
+    const financeClient = resolveFinanceContract(financeModule, config, metrics);
 
     ordersModule = createOrdersModule({
       databaseUrl: config.databaseUrls.orders,
@@ -112,6 +124,8 @@ export function createApplication(config: AppConfig): RunningApplication {
       dropSchemaOnClose: config.dropSchemaOnClose,
       eventBus,
       logger,
+      onOrderCreated: () => metrics.recordEvent('orders.created'),
+      onCompensation: () => metrics.recordEvent('orders.compensated'),
       inventory: inventoryClient,
       finance: financeClient,
     });
@@ -191,6 +205,11 @@ export function createApplication(config: AppConfig): RunningApplication {
       await Promise.all(activeModules.map((mod) => mod.initialize()));
 
       const httpServer = createServer((req, res) => {
+        if (req.method === 'GET' && req.url === '/metrics' && !config.isGateway) {
+          res.setHeader('content-type', 'text/plain; version=0.0.4; charset=utf-8');
+          res.end(metrics.render());
+          return;
+        }
         res.setHeader('x-instance-id', config.instanceId);
         res.setHeader('x-deployment-mode', mode);
         void router.handle(req, res);
@@ -230,15 +249,34 @@ export function createApplication(config: AppConfig): RunningApplication {
   };
 }
 
+function ordersRpc(metrics: Metrics) {
+  return async <T>(options: RpcCallOptions): Promise<T> => {
+    const duration = metrics.duration(
+      'rpc',
+      `orders → ${options.targetModule} / ${options.operation}`,
+    );
+    const start = performance.now();
+    let failed = true;
+    try {
+      const response = await invokeRemoteModuleRpc<T>(options);
+      failed = false;
+      return response;
+    } finally {
+      duration.observe((performance.now() - start) / 1000, failed);
+    }
+  };
+}
+
 function resolveInventoryContract(
   localModule: InventoryModuleInstance | undefined,
   config: AppConfig,
+  metrics: Metrics,
 ): InventoryContract {
   if (localModule) {
     return localModule.contract;
   }
   if (config.remoteUrls.inventory) {
-    return new HttpInventoryClient(config.remoteUrls.inventory);
+    return new HttpInventoryClient(config.remoteUrls.inventory, ordersRpc(metrics));
   }
   throw new Error(
     "O módulo 'orders' depende de 'inventory', mas 'inventory' não está em ENABLED_MODULES nem possui INVENTORY_SERVICE_URL configurada.",
@@ -248,12 +286,13 @@ function resolveInventoryContract(
 function resolveFinanceContract(
   localModule: FinanceModuleInstance | undefined,
   config: AppConfig,
+  metrics: Metrics,
 ): FinanceContract {
   if (localModule) {
     return localModule.contract;
   }
   if (config.remoteUrls.finance) {
-    return new HttpFinanceClient(config.remoteUrls.finance);
+    return new HttpFinanceClient(config.remoteUrls.finance, ordersRpc(metrics));
   }
   throw new Error(
     "O módulo 'orders' depende de 'finance', mas 'finance' não está em ENABLED_MODULES nem possui FINANCE_SERVICE_URL configurada.",

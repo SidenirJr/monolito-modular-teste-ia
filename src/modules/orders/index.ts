@@ -28,6 +28,8 @@ export function createOrdersModule(deps: {
   dropSchemaOnClose?: boolean;
   eventBus: EventBus;
   logger: Logger;
+  onOrderCreated?: () => void;
+  onCompensation?: () => void;
   inventory: InventoryContract;
   finance: FinanceContract;
 }): OrdersModuleInstance {
@@ -39,6 +41,8 @@ export function createOrdersModule(deps: {
   const repository = new PostgresOrdersRepository(db);
   const service = new OrdersService({
     repository,
+    onOrderCreated: deps.onOrderCreated,
+    onCompensation: deps.onCompensation,
     inventory: deps.inventory,
     finance: deps.finance,
     eventBus: deps.eventBus,

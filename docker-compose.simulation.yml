@@ -1,0 +1,49 @@
+# Complemento do laboratório de carga para exercitar o checkout completo.
+services:
+  postgres:
+    environment:
+      POSTGRES_USER: erp_admin
+      POSTGRES_PASSWORD: erp_admin_pass
+      POSTGRES_DB: postgres
+    volumes:
+      - ./docker/postgres/init-databases.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U erp_admin -d postgres"]
+
+  inventory:
+    extends:
+      file: docker-compose.scaled.yml
+      service: inventory
+    environment:
+      LOG_SILENT: "true"
+
+  orders:
+    extends:
+      file: docker-compose.scaled.yml
+      service: orders
+    environment:
+      LOG_SILENT: "true"
+
+  gateway:
+    environment:
+      INVENTORY_SERVICE_URL: http://inventory:3001
+      ORDERS_SERVICE_URL: http://orders:3003
+    depends_on:
+      orders:
+        condition: service_started
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "Promise.all(['/finance/accounts','/inventory/products','/orders'].map(path => fetch('http://127.0.0.1:3000/api'+path))).then(rs=>process.exit(rs.every(r=>r.ok)?0:1))",
+        ]
+      interval: 30s
+      start_period: 30s
+      start_interval: 2s
+
+  k6:
+    command: run /scripts/simulation.js
+    environment:
+      SIM_STAGE: ${SIM_STAGE:-1m}
