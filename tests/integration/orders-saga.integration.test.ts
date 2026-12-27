@@ -5,6 +5,13 @@ import {
   type RunningApplication,
 } from '../../src/bootstrap/composition-root.ts';
 import { buildAppConfig } from '../../src/bootstrap/config.ts';
+import { generateId } from '../../src/shared/id.ts';
+
+function isolatedSchema(prefix = 'test_saga'): string {
+  return `${prefix}_${generateId('s')
+    .replaceAll(/[^a-zA-Z0-9]/g, '_')
+    .toLowerCase()}`;
+}
 
 async function api<T>(
   url: string,
@@ -34,7 +41,8 @@ describe('Integração Cross-Module: Saga de Pedidos, Compensação e Contratos 
     app = createApplication(
       buildAppConfig({
         port: 0,
-        dataDir: ':memory:',
+        databaseSchema: isolatedSchema(),
+        dropSchemaOnClose: true,
         enabledModules: 'all',
         logSilent: true,
       }),
@@ -107,7 +115,8 @@ describe('Integração Cross-Module: Saga de Pedidos, Compensação e Contratos 
     app = createApplication(
       buildAppConfig({
         port: 0,
-        dataDir: ':memory:',
+        databaseSchema: isolatedSchema(),
+        dropSchemaOnClose: true,
         enabledModules: 'all',
         logSilent: true,
       }),
@@ -150,7 +159,8 @@ describe('Integração Cross-Module: Saga de Pedidos, Compensação e Contratos 
     app = createApplication(
       buildAppConfig({
         port: 0,
-        dataDir: ':memory:',
+        databaseSchema: isolatedSchema(),
+        dropSchemaOnClose: true,
         enabledModules: 'all',
         logSilent: true,
       }),

@@ -3,13 +3,14 @@ FROM node:24-alpine
 
 WORKDIR /app
 
-COPY package.json tsconfig.json ./
+COPY package.json package-lock.json tsconfig.json ./
+RUN npm ci --omit=dev
+
 COPY src ./src
 
 ENV HOST=0.0.0.0
 ENV PORT=3000
 ENV ENABLED_MODULES=all
-ENV DATA_DIR=/app/data
 
 EXPOSE 3000
 

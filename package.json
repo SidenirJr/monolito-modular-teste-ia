@@ -13,7 +13,9 @@
     "start:finance": "ENABLED_MODULES=finance PORT=3002 node src/main.ts",
     "start:orders": "ENABLED_MODULES=orders PORT=3003 INVENTORY_SERVICE_URL=http://127.0.0.1:3001 FINANCE_SERVICE_URL=http://127.0.0.1:3002 node src/main.ts",
     "start:gateway": "ENABLED_MODULES=gateway PORT=3000 INVENTORY_SERVICE_URL=http://127.0.0.1:3001 FINANCE_SERVICE_URL=http://127.0.0.1:3002 ORDERS_SERVICE_URL=http://127.0.0.1:3003 node src/main.ts",
-    "lint": "biome lint .",
+    "prepare": "node -e \"if (process.env.NODE_ENV !== 'production' && !process.env.CI) import('husky').then(m => m.default())\"",
+    "lint": "biome lint --error-on-warnings .",
+    "check": "biome ci --error-on-warnings . && npm run typecheck",
     "lint:fix": "biome check --write .",
     "format": "biome format --write .",
     "format:check": "biome format .",
@@ -25,9 +27,16 @@
     "test:scaling": "node --test tests/scaling/*.test.ts",
     "test:e2e": "playwright test",
     "test:all": "npm run test && npm run test:e2e",
-    "quality": "npm run lint && npm run format:check && npm run typecheck && npm run test:all",
+    "quality": "npm run check && npm run test:all",
     "demo:monolith": "node scripts/demo-monolith.ts",
-    "demo:scaled": "node scripts/demo-scaled.ts"
+    "demo:scaled": "node scripts/demo-scaled.ts",
+    "docker:postgres": "docker compose -f docker-compose.monolith.yml up -d --build postgres",
+    "docker:monolith": "docker compose -f docker-compose.monolith.yml up --build",
+    "docker:scaled": "docker compose -f docker-compose.scaled.yml up --build --scale inventory=3",
+    "docker:test-scaled": "node scripts/test-docker-scaled.ts",
+    "load:finance": "bash tests/load/run.sh deposit",
+    "load:stress": "bash tests/load/run.sh read",
+    "load:compare": "bash tests/load/compare.sh"
   },
   "keywords": [
     "modular-monolith",
@@ -42,6 +51,11 @@
     "@biomejs/biome": "^2.6.11",
     "@playwright/test": "^1.66.1",
     "@types/node": "^26.6.12",
+    "@types/pg": "^8.23.1",
+    "husky": "^9.1.7",
     "typescript": "^7.1.2"
+  },
+  "dependencies": {
+    "pg": "^8.23.1"
   }
 }

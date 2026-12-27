@@ -1,13 +1,17 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { afterEach, describe, it } from 'node:test';
 import {
   createApplication,
   type RunningApplication,
 } from '../../src/bootstrap/composition-root.ts';
 import { buildAppConfig } from '../../src/bootstrap/config.ts';
+import { generateId } from '../../src/shared/id.ts';
+
+function isolatedSchema(prefix = 'test_scale'): string {
+  return `${prefix}_${generateId('s')
+    .replaceAll(/[^a-zA-Z0-9]/g, '_')
+    .toLowerCase()}`;
+}
 
 async function httpJson<T>(
   url: string,
@@ -28,7 +32,6 @@ async function httpJson<T>(
 
 describe('Escalabilidade Independente por Domínio', () => {
   const apps: RunningApplication[] = [];
-  const tempDirs: string[] = [];
 
   afterEach(async () => {
     while (apps.length > 0) {
@@ -37,22 +40,18 @@ describe('Escalabilidade Independente por Domínio', () => {
         await app.stop();
       }
     }
-    while (tempDirs.length > 0) {
-      const dir = tempDirs.pop();
-      if (dir) {
-        rmSync(dir, { recursive: true, force: true });
-      }
-    }
   });
 
   it('executa exatamente a mesma regra de negócio com 4 nós isolados (inventory, finance, orders, gateway) via HTTP RPC e eventos remotos', async () => {
+    const schema = isolatedSchema('test_4nodes');
     // 1. Sobe nós independentes de Inventory e Finance (sem saber de Orders inicialmente)
     const ordersPlaceholderPort = 0;
 
     const financeApp = createApplication(
       buildAppConfig({
         port: 0,
-        dataDir: ':memory:',
+        databaseSchema: schema,
+        dropSchemaOnClose: true,
         enabledModules: 'finance',
         instanceId: 'finance-scaled-1',
         logSilent: true,
@@ -67,7 +66,8 @@ describe('Escalabilidade Independente por Domínio', () => {
     const inventoryTempApp = createApplication(
       buildAppConfig({
         port: 0,
-        dataDir: ':memory:',
+        databaseSchema: schema,
+        dropSchemaOnClose: true,
         enabledModules: 'inventory',
         instanceId: 'inventory-scaled-1',
         logSilent: true,
@@ -79,7 +79,8 @@ describe('Escalabilidade Independente por Domínio', () => {
     const ordersApp = createApplication(
       buildAppConfig({
         port: ordersPlaceholderPort,
-        dataDir: ':memory:',
+        databaseSchema: schema,
+        dropSchemaOnClose: true,
         enabledModules: 'orders',
         instanceId: 'orders-scaled-1',
         remoteUrls: {
@@ -95,7 +96,6 @@ describe('Escalabilidade Independente por Domínio', () => {
     const gatewayApp = createApplication(
       buildAppConfig({
         port: 0,
-        dataDir: ':memory:',
         enabledModules: 'gateway',
         instanceId: 'gateway-edge',
         remoteUrls: {
@@ -179,11 +179,13 @@ describe('Escalabilidade Independente por Domínio', () => {
   });
 
   it('suporta modo Híbrido: apenas o domínio Finance isolado em outro processo enquanto Inventory + Orders rodam juntos', async () => {
+    const schema = isolatedSchema('test_hybrid');
     // Escala apenas Finance em processo dedicado (ex.: compliance / carga pesada de pagamentos)
     const financeApp = createApplication(
       buildAppConfig({
         port: 0,
-        dataDir: ':memory:',
+        databaseSchema: schema,
+        dropSchemaOnClose: true,
         enabledModules: 'finance',
         instanceId: 'finance-dedicated-1',
         logSilent: true,
@@ -196,7 +198,8 @@ describe('Escalabilidade Independente por Domínio', () => {
     const coreApp = createApplication(
       buildAppConfig({
         port: 0,
-        dataDir: ':memory:',
+        databaseSchema: schema,
+        dropSchemaOnClose: true,
         enabledModules: ['inventory', 'orders'],
         instanceId: 'core-hybrid-1',
         remoteUrls: { finance: fin.url },
@@ -241,15 +244,15 @@ describe('Escalabilidade Independente por Domínio', () => {
     assert.equal(order.data.data.totalAmountCents, 30000);
   });
 
-  it('permite múltiplas réplicas horizontais de um mesmo domínio (ex.: 2 réplicas de inventory) e propagação de eventos entre processos', async () => {
-    const sharedInventoryDir = mkdtempSync(join(tmpdir(), 'mm-inv-scale-'));
-    tempDirs.push(sharedInventoryDir);
+  it('permite múltiplas réplicas horizontais de um mesmo domínio (ex.: 2 réplicas de inventory no PostgreSQL) e propagação de eventos entre processos', async () => {
+    const sharedSchema = isolatedSchema('test_replicas');
 
     // Sobe um nó orders apenas para receber eventos via /_internal/events
     const financeDummy = createApplication(
       buildAppConfig({
         port: 0,
-        dataDir: ':memory:',
+        databaseSchema: sharedSchema,
+        dropSchemaOnClose: true,
         enabledModules: 'finance',
         instanceId: 'fin-1',
         logSilent: true,
@@ -261,7 +264,8 @@ describe('Escalabilidade Independente por Domínio', () => {
     const invReplica1 = createApplication(
       buildAppConfig({
         port: 0,
-        dataDir: sharedInventoryDir,
+        databaseSchema: sharedSchema,
+        dropSchemaOnClose: true,
         enabledModules: 'inventory',
         instanceId: 'inventory-replica-1',
         logSilent: true,
@@ -273,7 +277,8 @@ describe('Escalabilidade Independente por Domínio', () => {
     const ordersNode = createApplication(
       buildAppConfig({
         port: 0,
-        dataDir: ':memory:',
+        databaseSchema: sharedSchema,
+        dropSchemaOnClose: true,
         enabledModules: 'orders',
         instanceId: 'orders-listener-1',
         remoteUrls: { inventory: r1.url, finance: fin.url },
@@ -283,12 +288,13 @@ describe('Escalabilidade Independente por Domínio', () => {
     apps.push(ordersNode);
     const ord = await ordersNode.start();
 
-    // Segunda réplica horizontal de Inventory apontando para o mesmo banco do domínio Inventory
+    // Segunda réplica horizontal de Inventory apontando para o mesmo banco PostgreSQL do domínio Inventory
     // e propagando eventos para o nó remoto Orders
     const invReplica2 = createApplication(
       buildAppConfig({
         port: 0,
-        dataDir: sharedInventoryDir,
+        databaseSchema: sharedSchema,
+        dropSchemaOnClose: false,
         enabledModules: 'inventory',
         instanceId: 'inventory-replica-2',
         eventPeerUrls: [ord.url],

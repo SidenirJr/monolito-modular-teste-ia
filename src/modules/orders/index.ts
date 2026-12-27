@@ -14,7 +14,7 @@ import {
   registerOrdersHttpRoutes,
   registerOrdersInternalRoutes,
 } from './infrastructure/http-controller.ts';
-import { SqliteOrdersRepository } from './infrastructure/sqlite-orders-repository.ts';
+import { PostgresOrdersRepository } from './infrastructure/postgres-orders-repository.ts';
 import type { OrdersContract } from './public/contract.ts';
 
 export interface OrdersModuleInstance extends DomainModule {
@@ -23,14 +23,20 @@ export interface OrdersModuleInstance extends DomainModule {
 }
 
 export function createOrdersModule(deps: {
-  dataDir: string;
+  databaseUrl: string;
+  databaseSchema?: string;
+  dropSchemaOnClose?: boolean;
   eventBus: EventBus;
   logger: Logger;
   inventory: InventoryContract;
   finance: FinanceContract;
 }): OrdersModuleInstance {
-  const db = createModuleDatabase('orders', { dataDir: deps.dataDir });
-  const repository = new SqliteOrdersRepository(db);
+  const db = createModuleDatabase('orders', {
+    connectionString: deps.databaseUrl,
+    schema: deps.databaseSchema,
+    dropSchemaOnClose: deps.dropSchemaOnClose,
+  });
+  const repository = new PostgresOrdersRepository(db);
   const service = new OrdersService({
     repository,
     inventory: deps.inventory,
@@ -45,6 +51,10 @@ export function createOrdersModule(deps: {
     name: 'orders',
     contract: service,
     receivedLowStockAlerts,
+    async initialize() {
+      await db.initialize();
+      await repository.migrate();
+    },
     registerRoutes(router: HttpRouter) {
       registerOrdersHttpRoutes(router, service);
       router.get('/api/orders/alerts/low-stock', async () => ({
@@ -65,18 +75,18 @@ export function createOrdersModule(deps: {
         });
       });
     },
-    healthCheck() {
+    async healthCheck() {
       return {
         status: 'ok',
         module: 'orders',
         details: {
-          ordersCount: repository.countOrders(),
+          ordersCount: await repository.countOrders(),
           lowStockAlertsReceived: receivedLowStockAlerts.length,
         },
       };
     },
-    close() {
-      db.close();
+    async close() {
+      await db.close();
     },
   };
 }

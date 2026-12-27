@@ -6,6 +6,14 @@ import {
 } from '../../src/bootstrap/composition-root.ts';
 import { buildAppConfig } from '../../src/bootstrap/config.ts';
 
+import { generateId } from '../../src/shared/id.ts';
+
+function isolatedSchema(prefix = 'test_mono'): string {
+  return `${prefix}_${generateId('s')
+    .replaceAll(/[^a-zA-Z0-9]/g, '_')
+    .toLowerCase()}`;
+}
+
 async function httpJson<T>(
   url: string,
   method = 'GET',
@@ -36,7 +44,8 @@ describe('Integração: Modo Monólito Modular Unificado (ENABLED_MODULES=all)',
     app = createApplication(
       buildAppConfig({
         port: 0,
-        dataDir: ':memory:',
+        databaseSchema: isolatedSchema(),
+        dropSchemaOnClose: true,
         enabledModules: 'all',
         instanceId: 'test-monolith',
         logSilent: true,

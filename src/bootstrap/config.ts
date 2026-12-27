@@ -3,10 +3,18 @@ import { DOMAIN_MODULE_NAMES, type DomainModuleName } from '../shared/types.ts';
 
 export type DeploymentMode = 'monolith' | 'scaled-domain' | 'hybrid' | 'gateway';
 
+export const DEFAULT_DATABASE_URLS: Record<DomainModuleName, string> = {
+  inventory: 'postgres://inventory_user:inventory_pass@127.0.0.1:5432/inventory_db',
+  finance: 'postgres://finance_user:finance_pass@127.0.0.1:5432/finance_db',
+  orders: 'postgres://orders_user:orders_pass@127.0.0.1:5432/orders_db',
+};
+
 export interface AppConfig {
   readonly host: string;
   readonly port: number;
-  readonly dataDir: string;
+  readonly databaseUrls: Record<DomainModuleName, string>;
+  readonly databaseSchema: string;
+  readonly dropSchemaOnClose: boolean;
   readonly instanceId: string;
   readonly isGateway: boolean;
   readonly enabledModules: ReadonlyArray<DomainModuleName>;
@@ -18,7 +26,9 @@ export interface AppConfig {
 export interface PartialConfigInput {
   host?: string;
   port?: number;
-  dataDir?: string;
+  databaseUrls?: Partial<Record<DomainModuleName, string>>;
+  databaseSchema?: string;
+  dropSchemaOnClose?: boolean;
   instanceId?: string;
   enabledModules?: string | ReadonlyArray<DomainModuleName | 'all' | 'gateway'>;
   remoteUrls?: Partial<Record<DomainModuleName, string>>;
@@ -46,8 +56,14 @@ export function loadConfigFromEnv(env: NodeJS.ProcessEnv = process.env): AppConf
   return buildAppConfig({
     host: env.HOST ?? '127.0.0.1',
     port: env.PORT !== undefined ? Number(env.PORT) : 3000,
-    dataDir: env.DATA_DIR ?? './data',
-    instanceId: env.INSTANCE_ID ?? generateId('inst'),
+    databaseUrls: {
+      inventory: env.INVENTORY_DATABASE_URL?.trim() || DEFAULT_DATABASE_URLS.inventory,
+      finance: env.FINANCE_DATABASE_URL?.trim() || DEFAULT_DATABASE_URLS.finance,
+      orders: env.ORDERS_DATABASE_URL?.trim() || DEFAULT_DATABASE_URLS.orders,
+    },
+    databaseSchema: env.DATABASE_SCHEMA?.trim() || 'public',
+    dropSchemaOnClose: env.DROP_SCHEMA_ON_CLOSE === 'true',
+    instanceId: env.INSTANCE_ID?.trim() || env.HOSTNAME?.trim() || generateId('inst'),
     enabledModules: env.ENABLED_MODULES ?? 'all',
     remoteUrls,
     eventPeerUrls: explicitPeers,
@@ -95,10 +111,27 @@ export function buildAppConfig(input: PartialConfigInput = {}): AppConfig {
 
   const eventPeerUrls = Array.from(new Set([...(input.eventPeerUrls ?? []), ...autoPeerUrls]));
 
+  const databaseUrls: Record<DomainModuleName, string> = {
+    inventory:
+      input.databaseUrls?.inventory ??
+      process.env.INVENTORY_DATABASE_URL?.trim() ??
+      DEFAULT_DATABASE_URLS.inventory,
+    finance:
+      input.databaseUrls?.finance ??
+      process.env.FINANCE_DATABASE_URL?.trim() ??
+      DEFAULT_DATABASE_URLS.finance,
+    orders:
+      input.databaseUrls?.orders ??
+      process.env.ORDERS_DATABASE_URL?.trim() ??
+      DEFAULT_DATABASE_URLS.orders,
+  };
+
   return {
     host: input.host ?? '127.0.0.1',
     port: input.port ?? 3000,
-    dataDir: input.dataDir ?? './data',
+    databaseUrls,
+    databaseSchema: input.databaseSchema?.trim() || 'public',
+    dropSchemaOnClose: input.dropSchemaOnClose ?? false,
     instanceId: input.instanceId ?? generateId('inst'),
     isGateway,
     enabledModules,

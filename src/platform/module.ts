@@ -9,9 +9,14 @@ import type { HttpRouter } from './http/router.ts';
  */
 export interface DomainModule {
   readonly name: DomainModuleName;
+  initialize(): Promise<void>;
   registerRoutes(router: HttpRouter): void;
   registerInternalRoutes(router: HttpRouter): void;
   registerEventHandlers(eventBus: EventBus): void;
-  healthCheck(): { status: 'ok'; module: DomainModuleName; details?: Record<string, unknown> };
-  close(): void;
+  healthCheck(): Promise<{
+    status: 'ok';
+    module: DomainModuleName;
+    details?: Record<string, unknown>;
+  }>;
+  close(): Promise<void>;
 }

@@ -45,7 +45,7 @@ export class OrdersService implements OrdersContract {
 
   async placeOrder(input: PlaceOrderInput, ctx: ExecutionContext): Promise<OrderDto> {
     const order = Order.createPending(input);
-    this.repository.save(order);
+    await this.repository.save(order);
 
     // Passo 1 da Saga: Reservar itens no domínio de Estoque
     let reservation: StockReservationDto;
@@ -60,7 +60,7 @@ export class OrdersService implements OrdersContract {
     } catch (error) {
       const reason = error instanceof Error ? error.message : 'Falha ao reservar estoque';
       order.markCancelled(reason);
-      this.repository.save(order);
+      await this.repository.save(order);
       await this.publishOrderCancelled(order, reason, ctx);
       throw error;
     }
@@ -70,7 +70,7 @@ export class OrdersService implements OrdersContract {
       reservation.items,
       reservation.totalAmountCents,
     );
-    this.repository.save(order);
+    await this.repository.save(order);
 
     // Passo 2 da Saga: Cobrar pagamento no domínio Financeiro
     let payment: PaymentDto;
@@ -98,7 +98,7 @@ export class OrdersService implements OrdersContract {
         ctx,
       );
       order.markCancelled(reason);
-      this.repository.save(order);
+      await this.repository.save(order);
       await this.publishOrderCancelled(order, reason, ctx);
       throw error;
     }
@@ -119,7 +119,7 @@ export class OrdersService implements OrdersContract {
         ctx,
       );
       order.markCancelled(reason, payment.paymentId);
-      this.repository.save(order);
+      await this.repository.save(order);
       await this.publishOrderCancelled(order, reason, ctx);
       return order.toDto();
     }
@@ -127,7 +127,7 @@ export class OrdersService implements OrdersContract {
     // Passo 3B (Sucesso): Confirmar baixa definitiva no Estoque e confirmar pedido
     await this.inventory.confirmReservation(reservation.reservationId, ctx);
     order.markConfirmed(payment.paymentId);
-    this.repository.save(order);
+    await this.repository.save(order);
 
     await this.eventBus.publish({
       eventId: generateId('evt'),
@@ -148,16 +148,17 @@ export class OrdersService implements OrdersContract {
   }
 
   async getOrder(orderId: string, _ctx: ExecutionContext): Promise<OrderDto | null> {
-    const order = this.repository.findById(orderId);
+    const order = await this.repository.findById(orderId);
     return order ? order.toDto() : null;
   }
 
   async listOrders(_ctx: ExecutionContext): Promise<ReadonlyArray<OrderDto>> {
-    return this.repository.listAll().map((order) => order.toDto());
+    const orders = await this.repository.listAll();
+    return orders.map((order) => order.toDto());
   }
 
   async cancelOrder(orderId: string, reason: string, ctx: ExecutionContext): Promise<OrderDto> {
-    const order = this.repository.findById(orderId);
+    const order = await this.repository.findById(orderId);
     if (!order) {
       throw new NotFoundError(`Pedido '${orderId}' não encontrado.`);
     }
@@ -181,7 +182,7 @@ export class OrdersService implements OrdersContract {
       );
     }
 
-    this.repository.save(order);
+    await this.repository.save(order);
 
     await this.eventBus.publish({
       eventId: generateId('evt'),

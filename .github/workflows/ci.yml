@@ -4,11 +4,18 @@ on:
   push:
     branches: [main]
   pull_request:
-    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: quality-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 
 jobs:
   quality:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -22,20 +29,17 @@ jobs:
       - name: Install dev dependencies
         run: npm ci
 
-      - name: Lint (Biome)
-        run: npm run lint
-
-      - name: Format check (Biome)
-        run: npm run format:check
-
-      - name: TypeScript typecheck
-        run: npm run typecheck
+      - name: Check lint, formatting, imports and types
+        run: npm run check
 
       - name: Architecture fitness tests
         run: npm run test:arch
 
       - name: Unit tests
         run: npm run test:unit
+
+      - name: Start PostgreSQL with isolated databases
+        run: docker compose -f docker-compose.monolith.yml up --build --wait postgres
 
       - name: Integration tests
         run: npm run test:integration

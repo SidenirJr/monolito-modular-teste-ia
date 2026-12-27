@@ -9,7 +9,7 @@ Gerenciar produtos (SKUs), preços unitários de referência, saldo disponível,
 
 ## 2. Propriedade de Dados
 
-- **Banco exclusivo**: `<DATA_DIR>/inventory.db` (criado em `index.ts`).
+- **Banco exclusivo**: PostgreSQL `inventory_db` (`INVENTORY_DATABASE_URL`, criado em `index.ts`).
 - **Tabelas**:
   - `inventory_products` (`sku`, `name`, `unit_price_cents`, `available_quantity`, `reserved_quantity`, `low_stock_threshold`)
   - `inventory_reservations` (`reservation_id`, `order_id` UNIQUE para idempotência, `status`, `items_json`, `total_amount_cents`)

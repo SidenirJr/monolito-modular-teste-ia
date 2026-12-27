@@ -8,7 +8,7 @@ import {
   registerFinanceHttpRoutes,
   registerFinanceInternalRoutes,
 } from './infrastructure/http-controller.ts';
-import { SqliteFinanceRepository } from './infrastructure/sqlite-finance-repository.ts';
+import { PostgresFinanceRepository } from './infrastructure/postgres-finance-repository.ts';
 import type { FinanceContract } from './public/contract.ts';
 
 export interface FinanceModuleInstance extends DomainModule {
@@ -16,18 +16,28 @@ export interface FinanceModuleInstance extends DomainModule {
 }
 
 export function createFinanceModule(deps: {
-  dataDir: string;
+  databaseUrl: string;
+  databaseSchema?: string;
+  dropSchemaOnClose?: boolean;
   eventBus: EventBus;
   logger: Logger;
 }): FinanceModuleInstance {
-  const db = createModuleDatabase('finance', { dataDir: deps.dataDir });
-  const repository = new SqliteFinanceRepository(db);
+  const db = createModuleDatabase('finance', {
+    connectionString: deps.databaseUrl,
+    schema: deps.databaseSchema,
+    dropSchemaOnClose: deps.dropSchemaOnClose,
+  });
+  const repository = new PostgresFinanceRepository(db);
   const service = new FinanceService(repository, deps.eventBus);
   const moduleLogger = deps.logger.child({ module: 'finance' });
 
   return {
     name: 'finance',
     contract: service,
+    async initialize() {
+      await db.initialize();
+      await repository.migrate();
+    },
     registerRoutes(router: HttpRouter) {
       registerFinanceHttpRoutes(router, service);
     },
@@ -37,17 +47,17 @@ export function createFinanceModule(deps: {
     registerEventHandlers(_eventBus: EventBus) {
       moduleLogger.debug('Módulo finance inicializado');
     },
-    healthCheck() {
+    async healthCheck() {
       return {
         status: 'ok',
         module: 'finance',
         details: {
-          accountsCount: repository.countAccounts(),
+          accountsCount: await repository.countAccounts(),
         },
       };
     },
-    close() {
-      db.close();
+    async close() {
+      await db.close();
     },
   };
 }

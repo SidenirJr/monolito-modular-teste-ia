@@ -1,4 +1,27 @@
+# Monólito Modular Unificado + PostgreSQL isolado por domínio (Database-per-Module).
+#
+# Para subir apenas o banco PostgreSQL local:
+#   docker compose -f docker-compose.monolith.yml up -d --build postgres
+#
+# Para subir o monólito completo:
+#   docker compose -f docker-compose.monolith.yml up --build
+
 services:
+  postgres:
+    build:
+      context: ./docker/postgres
+    image: erp-modular-postgres:17
+    container_name: erp-postgres
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - postgres_monolith_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U erp_admin -d postgres"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
   monolith:
     build: .
     container_name: erp-monolith
@@ -8,10 +31,13 @@ services:
       HOST: "0.0.0.0"
       PORT: "3000"
       ENABLED_MODULES: "all"
-      DATA_DIR: "/app/data"
       INSTANCE_ID: "monolith-1"
-    volumes:
-      - monolith_data:/app/data
+      INVENTORY_DATABASE_URL: "postgres://inventory_user:inventory_pass@postgres:5432/inventory_db"
+      FINANCE_DATABASE_URL: "postgres://finance_user:finance_pass@postgres:5432/finance_db"
+      ORDERS_DATABASE_URL: "postgres://orders_user:orders_pass@postgres:5432/orders_db"
+    depends_on:
+      postgres:
+        condition: service_healthy
 
 volumes:
-  monolith_data:
+  postgres_monolith_data:

@@ -22,7 +22,7 @@ export default defineConfig({
     },
   ],
   webServer: {
-    command: `ENABLED_MODULES=all DATA_DIR=:memory: PORT=${E2E_PORT} LOG_SILENT=true INSTANCE_ID=e2e-monolith node src/main.ts`,
+    command: `ENABLED_MODULES=all DATABASE_SCHEMA=e2e_monolith DROP_SCHEMA_ON_CLOSE=true PORT=${E2E_PORT} LOG_SILENT=true INSTANCE_ID=e2e-monolith node src/main.ts`,
     url: `${BASE_URL}/health`,
     reuseExistingServer: !process.env.CI,
     timeout: 15000,
