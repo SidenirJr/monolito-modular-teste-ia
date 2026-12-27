@@ -29,13 +29,20 @@ export class OrdersService implements OrdersContract {
   private readonly eventBus: EventBus;
   private readonly logger: Logger;
 
+  private readonly onOrderCreated?: () => void;
+  private readonly onCompensation?: () => void;
+
   constructor(deps: {
+    onOrderCreated?: () => void;
+    onCompensation?: () => void;
     repository: OrdersRepository;
     inventory: InventoryContract;
     finance: FinanceContract;
     eventBus: EventBus;
     logger: Logger;
   }) {
+    this.onOrderCreated = deps.onOrderCreated;
+    this.onCompensation = deps.onCompensation;
     this.repository = deps.repository;
     this.inventory = deps.inventory;
     this.finance = deps.finance;
@@ -46,6 +53,8 @@ export class OrdersService implements OrdersContract {
   async placeOrder(input: PlaceOrderInput, ctx: ExecutionContext): Promise<OrderDto> {
     const order = Order.createPending(input);
     await this.repository.save(order);
+
+    this.onOrderCreated?.();
 
     // Passo 1 da Saga: Reservar itens no domínio de Estoque
     let reservation: StockReservationDto;
@@ -97,6 +106,7 @@ export class OrdersService implements OrdersContract {
         `Compensação por erro financeiro: ${reason}`,
         ctx,
       );
+      this.onCompensation?.();
       order.markCancelled(reason);
       await this.repository.save(order);
       await this.publishOrderCancelled(order, reason, ctx);
@@ -118,6 +128,7 @@ export class OrdersService implements OrdersContract {
         `Compensação: ${reason}`,
         ctx,
       );
+      this.onCompensation?.();
       order.markCancelled(reason, payment.paymentId);
       await this.repository.save(order);
       await this.publishOrderCancelled(order, reason, ctx);

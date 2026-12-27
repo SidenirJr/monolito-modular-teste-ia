@@ -178,9 +178,23 @@ docker compose -f docker-compose.scaled.yml up --build --scale inventory=3
 
 ## Carga pelo Gateway e balanceamento do Finance
 
-Execute `npm run load:compare` para comparar uma e três réplicas com consultas e depósitos. O laboratório cria bancos temporários e salva o comparativo em `load-results/compare-*.html`. Acompanhe [a carga no k6](http://localhost:5665) e [as réplicas no HAProxy](http://localhost:8405/) enquanto cada cenário roda.
+Para observar o ERP funcionando, execute `npm run load:simulate` e abra o link do Grafana mostrado no terminal. Durante cinco minutos, o k6 alterna consultas, depósitos e compras em um ambiente isolado com dados fictícios. O comando inicia o monitoramento automaticamente.
+
+Execute `npm run load:compare` para comparar uma e três réplicas com consultas e depósitos. O laboratório cria bancos temporários e salva o comparativo em `load-results/compare-*.html`. Acompanhe [a carga no k6](http://localhost:5665) e [as réplicas no HAProxy](http://localhost:8405/) enquanto cada cenário roda. Entre os testes, a porta 5665 mostra o histórico. Use `npm run load:dashboard` para abrir o serviço sem iniciar carga e `npm run load:dashboard:stop` para encerrá-lo.
 
 No Compose escalado, Gateway e Orders usam o HAProxy para acessar Finance. Para iniciar com três réplicas, execute `docker compose -f docker-compose.scaled.yml up -d --build --scale finance=3`. O [painel do HAProxy do ambiente escalado](http://localhost:8404/) fica disponível enquanto o serviço estiver ativo. Consulte o [guia de carga](tests/load/README.md) para ajustar os parâmetros e interpretar as métricas.
+
+## Monitoramento da aplicação e dos containers
+
+Com Docker Compose, Bash e OpenSSL, execute `npm run monitor:up`. Abra o [Grafana](http://localhost:3030/) para consultar CPU e memória por container e serviço. O acesso local de leitura dispensa login. O [Prometheus](http://localhost:9090/targets) coleta métricas do cAdvisor e dos módulos a cada dois segundos e guarda sete dias de histórico em um volume Docker.
+
+Os links no topo do Grafana preservam o projeto e o intervalo ao alternar entre [tráfego HTTP](http://localhost:3030/d/erp-http/http), [comunicação entre módulos](http://localhost:3030/d/erp-rpc/rpc), [indicadores de negócio](http://localhost:3030/d/erp-business/business) e recursos dos containers. Consulte o [guia dos gráficos](tests/load/README.md#como-ler-os-painéis-do-grafana).
+
+- Para monitorar o Compose escalado ou monolítico, suba os módulos com `--build` e execute `npm run monitor:up` após iniciar, recriar ou escalar os containers. A simulação faz o registro automaticamente.
+- Em **Projeto**, selecione o projeto do ERP ou o laboratório `finance-load-…`. Em **Serviço**, selecione `finance` para comparar réplicas. O painel atualiza a cada cinco segundos. Atualize a página se o projeto acabou de surgir.
+- Na CPU, 100% corresponde a um núcleo lógico. O gráfico usa a taxa média em dez segundos. A memória mostra o conjunto de trabalho (_working set_), que exclui o cache inativo de arquivos.
+- Execute `npm run monitor:status` para conferir os serviços. Use `npm run monitor:down` para parar a coleta preservando os volumes. A primeira inicialização gera a senha de `admin` em `data/monitoring/grafana.env`, ignorado pelo Git. Preserve esse arquivo junto com o volume do Grafana.
+- A configuração foi validada com Docker Desktop Linux e cgroups v2. O cAdvisor acessa os sockets locais do Docker e do containerd para identificar os containers. Esses sockets dão acesso privilegiado ao daemon mesmo com a montagem em modo de leitura. O coletor fica em uma rede interna, sem porta publicada. Grafana e Prometheus escutam somente no loopback do host.
 
 ## Mapa Completo da Documentação
 

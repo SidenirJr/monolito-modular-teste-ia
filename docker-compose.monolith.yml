@@ -23,6 +23,8 @@ services:
       retries: 10
 
   monolith:
+    labels:
+      erp.metrics.port: "3000"
     build: .
     container_name: erp-monolith
     ports:

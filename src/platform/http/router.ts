@@ -3,6 +3,8 @@ import { AppError, ValidationError } from '../../shared/errors.ts';
 import { generateId } from '../../shared/id.ts';
 import type { Logger } from '../logger.ts';
 
+import type { Metrics } from '../metrics.ts';
+
 export type HttpMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
 
 export interface HttpRequestContext {
@@ -31,6 +33,7 @@ interface CompiledRoute {
   readonly pattern: string;
   readonly segments: string[];
   readonly handler: RouteHandler;
+  readonly duration?: ReturnType<Metrics['duration']>;
 }
 
 interface ProxyRule {
@@ -43,7 +46,10 @@ export class HttpRouter {
   private readonly proxies: ProxyRule[] = [];
   private readonly logger: Logger;
 
-  constructor(logger: Logger) {
+  private readonly metrics?: Metrics;
+
+  constructor(logger: Logger, metrics?: Metrics) {
+    this.metrics = metrics;
     this.logger = logger.child({ component: 'http-router' });
   }
 
@@ -54,6 +60,13 @@ export class HttpRouter {
       pattern: normalized,
       segments: splitSegments(normalized),
       handler,
+      duration:
+        normalized.startsWith('/api/') || normalized.startsWith('/_internal/')
+          ? this.metrics?.duration(
+              normalized.startsWith('/api/') ? 'http' : 'internal',
+              `${method} ${normalized}`,
+            )
+          : undefined,
     });
   }
 
@@ -104,6 +117,13 @@ export class HttpRouter {
     try {
       const matched = this.matchRoute(method, path);
       if (matched) {
+        const duration = matched.route.duration;
+        if (duration) {
+          const start = performance.now();
+          res.once('finish', () =>
+            duration.observe((performance.now() - start) / 1000, res.statusCode >= 400),
+          );
+        }
         const body = await readJsonBody(req);
         const result = await matched.route.handler({
           method,

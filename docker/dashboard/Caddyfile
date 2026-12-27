@@ -1,0 +1,21 @@
+:8080 {
+	root * /srv
+	header Cache-Control "no-store"
+	handle /reports/* {
+		file_server browse
+	}
+	handle {
+		reverse_proxy k6:5665 {
+			flush_interval -1
+			transport http {
+				dial_timeout 1s
+			}
+		}
+	}
+	handle_errors 502 503 504 {
+		rewrite * /index.html
+		file_server {
+			status 200
+		}
+	}
+}

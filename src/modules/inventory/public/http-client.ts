@@ -18,12 +18,15 @@ import type {
 export class HttpInventoryClient implements InventoryContract {
   private readonly baseUrl: string;
 
-  constructor(baseUrl: string) {
+  private readonly invoke: typeof invokeRemoteModuleRpc;
+
+  constructor(baseUrl: string, invoke = invokeRemoteModuleRpc) {
+    this.invoke = invoke;
     this.baseUrl = baseUrl;
   }
 
   createProduct(input: CreateProductInput, ctx: ExecutionContext): Promise<ProductDto> {
-    return invokeRemoteModuleRpc<ProductDto>({
+    return this.invoke<ProductDto>({
       targetModule: 'inventory',
       baseUrl: this.baseUrl,
       operation: 'create-product',
@@ -33,7 +36,7 @@ export class HttpInventoryClient implements InventoryContract {
   }
 
   getProduct(sku: string, ctx: ExecutionContext): Promise<ProductDto | null> {
-    return invokeRemoteModuleRpc<ProductDto | null>({
+    return this.invoke<ProductDto | null>({
       targetModule: 'inventory',
       baseUrl: this.baseUrl,
       operation: 'get-product',
@@ -43,7 +46,7 @@ export class HttpInventoryClient implements InventoryContract {
   }
 
   listProducts(ctx: ExecutionContext): Promise<ReadonlyArray<ProductDto>> {
-    return invokeRemoteModuleRpc<ReadonlyArray<ProductDto>>({
+    return this.invoke<ReadonlyArray<ProductDto>>({
       targetModule: 'inventory',
       baseUrl: this.baseUrl,
       operation: 'list-products',
@@ -53,7 +56,7 @@ export class HttpInventoryClient implements InventoryContract {
   }
 
   adjustStock(input: AdjustStockInput, ctx: ExecutionContext): Promise<ProductDto> {
-    return invokeRemoteModuleRpc<ProductDto>({
+    return this.invoke<ProductDto>({
       targetModule: 'inventory',
       baseUrl: this.baseUrl,
       operation: 'adjust-stock',
@@ -63,7 +66,7 @@ export class HttpInventoryClient implements InventoryContract {
   }
 
   reserveStock(input: ReserveStockInput, ctx: ExecutionContext): Promise<StockReservationDto> {
-    return invokeRemoteModuleRpc<StockReservationDto>({
+    return this.invoke<StockReservationDto>({
       targetModule: 'inventory',
       baseUrl: this.baseUrl,
       operation: 'reserve-stock',
@@ -73,7 +76,7 @@ export class HttpInventoryClient implements InventoryContract {
   }
 
   confirmReservation(reservationId: string, ctx: ExecutionContext): Promise<StockReservationDto> {
-    return invokeRemoteModuleRpc<StockReservationDto>({
+    return this.invoke<StockReservationDto>({
       targetModule: 'inventory',
       baseUrl: this.baseUrl,
       operation: 'confirm-reservation',
@@ -87,7 +90,7 @@ export class HttpInventoryClient implements InventoryContract {
     reason: string,
     ctx: ExecutionContext,
   ): Promise<StockReservationDto> {
-    return invokeRemoteModuleRpc<StockReservationDto>({
+    return this.invoke<StockReservationDto>({
       targetModule: 'inventory',
       baseUrl: this.baseUrl,
       operation: 'release-reservation',
@@ -97,7 +100,7 @@ export class HttpInventoryClient implements InventoryContract {
   }
 
   listMovements(sku: string, ctx: ExecutionContext): Promise<ReadonlyArray<StockMovementDto>> {
-    return invokeRemoteModuleRpc<ReadonlyArray<StockMovementDto>>({
+    return this.invoke<ReadonlyArray<StockMovementDto>>({
       targetModule: 'inventory',
       baseUrl: this.baseUrl,
       operation: 'list-movements',
