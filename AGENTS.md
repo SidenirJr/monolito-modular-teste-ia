@@ -160,19 +160,41 @@ src/modules/<modulo>/
 
 ---
 
-## 5. Quality Gate e Comandos de Verificação Obrigatórios
+## 5. Fluxo de desenvolvimento e Quality Gate
 
-Antes de considerar qualquer tarefa concluída, execute o **Quality Gate completo**:
+### Da branch ao merge
+
+1. Trabalhe em uma branch separada. Para uma tarefa nova, crie a branch a partir da `main` atualizada. **Push direto na `main` é bloqueado.**
+2. No ambiente local com Node.js 24, execute `npm ci` para instalar as dependências e ativar o Husky. A cada commit, o [hook de pré-commit](.husky/pre-commit) executa `npm run check` em todo o projeto, inclusive em arquivos fora do stage. Ele verifica o código sem editar arquivos e dispensa banco e navegador.
+3. Antes de concluir a tarefa, execute `npm run quality`. Corrija as falhas e repita a verificação. Revise o diff antes de enviar a branch.
+4. Envie a branch ao remoto e abra um pull request (PR) para a `main`. Se o CI falhar, corrija na mesma branch e envie outro commit para atualizar o PR.
+5. Aguarde o sucesso do check **`quality`** do GitHub Actions antes do merge. A [proteção da main](https://github.com/SidenirJr/monolito-modular-teste-ia/rules/30656121) exige PR e bloqueia o merge enquanto o check estiver pendente ou com falha. A regra vale também para administradores e permite o merge sem aprovação de outro revisor.
+
+O [workflow Quality Gate](.github/workflows/ci.yml) roda nos PRs e nos pushes à `main` após o merge. O job `quality` executa `npm run check`, testes de arquitetura e unitários, inicia o PostgreSQL para integração e escala e instala o Chromium para os testes E2E. Preserve o nome do job enquanto a proteção exigir esse check.
+
+### Regras de qualidade do código
+
+- **Tipos** — O [TypeScript](tsconfig.json) usa `strict` e `noImplicitAny`. O [Biome](biome.json) rejeita `any` explícito e asserções de não nulidade como `valor!`. Para dados externos, use `unknown` e valide o valor antes de usá-lo. APIs que já retornam `any` podem escapar dessas verificações.
+- **Código sem uso** — Remova imports, variáveis locais e parâmetros dispensáveis. Se uma assinatura exigir um parâmetro que a implementação ignora, use o prefixo `_`, como em `_request`. O compilador habilita `noUnusedLocals` e `noUnusedParameters`.
+- **Imports e formatação** — Use `import type` para tipos e mantenha os imports organizados. O Biome centraliza lint e formatação. Em TypeScript, use dois espaços de indentação, largura de referência de 100 colunas, aspas simples, ponto e vírgula e vírgulas finais onde permitido.
+- **Falhas** — Avisos do Biome também bloqueiam `npm run check`. Corrija a causa e execute o comando novamente. Se usar `npm run lint:fix` ou `npm run format`, revise as mudanças e adicione os arquivos corrigidos ao stage antes de repetir o commit.
+
+### Verificação local obrigatória
+
+Para o **Quality Gate completo**, prepare o Chromium e os bancos PostgreSQL de teste. Se os bancos já estiverem disponíveis, pule a etapa do Docker Compose.
 
 ```bash
-# Gate completo: Lint + Formatação + Typecheck + Arquitetura + Unit + Integração + Escala + E2E (Playwright)
+npx playwright install chromium
+docker compose -f docker-compose.monolith.yml up --build --wait postgres
 npm run quality
 ```
 
-Ou execute cada etapa separadamente:
+Para investigar uma falha, execute a etapa correspondente nos [scripts do projeto](package.json).
 
 ```bash
 # 1. Qualidade estática (Biome + TypeScript)
+npm run check              # Mesma verificação do pré-commit e da etapa estática do CI
+npm run format             # Aplica a formatação do Biome
 npm run lint               # Linter estático (biome lint)
 npm run format:check       # Verificação de formatação (biome format)
 npm run lint:fix           # Corrige automaticamente formatação e lint
@@ -182,13 +204,13 @@ npm run typecheck          # Verificação estrita de tipos (tsc --noEmit)
 npm test                   # Roda arch + unit + integration + scaling
 npm run test:arch          # Verifica fronteiras entre módulos e pureza de domínio
 npm run test:unit          # Testa entidades, invariantes e utilitários
-npm run test:integration   # Testa módulos com SQLite real, API REST e Saga cross-module
+npm run test:integration   # Testa módulos com PostgreSQL real, API REST e Saga entre módulos
 npm run test:scaling       # Testa nós isolados (HTTP RPC), modo híbrido e múltiplas réplicas
 
 # 3. Testes End-to-End com Playwright (Browser Chromium + API + Topologia Escalada)
 npm run test:e2e
 
-# 4. Demonstrações executáveis
+# 4. Demonstrações opcionais, fora do Quality Gate
 npm run demo:monolith
 npm run demo:scaled
 ```
