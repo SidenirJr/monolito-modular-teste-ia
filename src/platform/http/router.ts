@@ -240,9 +240,13 @@ export class HttpRouter {
 
     const text = await upstream.text();
     const contentType = upstream.headers.get('content-type') ?? 'application/json';
+    const upstreamInstanceId = upstream.headers.get('x-instance-id');
     res.statusCode = upstream.status;
     res.setHeader('content-type', contentType);
     res.setHeader('x-proxied-by', 'modular-monolith-gateway');
+    if (upstreamInstanceId) {
+      res.setHeader('x-upstream-instance-id', upstreamInstanceId);
+    }
     res.end(text);
   }
 }

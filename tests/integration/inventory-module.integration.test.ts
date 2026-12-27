@@ -6,6 +6,13 @@ import {
 } from '../../src/bootstrap/composition-root.ts';
 import { buildAppConfig } from '../../src/bootstrap/config.ts';
 import { INVENTORY_EVENTS } from '../../src/modules/inventory/public/contract.ts';
+import { generateId } from '../../src/shared/id.ts';
+
+function isolatedSchema(prefix = 'test_inv'): string {
+  return `${prefix}_${generateId('s')
+    .replaceAll(/[^a-zA-Z0-9]/g, '_')
+    .toLowerCase()}`;
+}
 
 async function api<T>(
   url: string,
@@ -20,7 +27,7 @@ async function api<T>(
   return { status: res.status, body: (await res.json()) as T };
 }
 
-describe('Integração: Módulo Inventory (Estoque + SQLite + Eventos)', () => {
+describe('Integração: Módulo Inventory (Estoque + PostgreSQL + Eventos)', () => {
   let app: RunningApplication | null = null;
 
   afterEach(async () => {
@@ -34,7 +41,8 @@ describe('Integração: Módulo Inventory (Estoque + SQLite + Eventos)', () => {
     app = createApplication(
       buildAppConfig({
         port: 0,
-        dataDir: ':memory:',
+        databaseSchema: isolatedSchema(),
+        dropSchemaOnClose: true,
         enabledModules: 'inventory',
         logSilent: true,
       }),
@@ -108,7 +116,8 @@ describe('Integração: Módulo Inventory (Estoque + SQLite + Eventos)', () => {
     app = createApplication(
       buildAppConfig({
         port: 0,
-        dataDir: ':memory:',
+        databaseSchema: isolatedSchema(),
+        dropSchemaOnClose: true,
         enabledModules: 'inventory',
         logSilent: true,
       }),

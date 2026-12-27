@@ -33,15 +33,16 @@ export class InventoryService implements InventoryContract {
 
   async createProduct(input: CreateProductInput, _ctx: ExecutionContext): Promise<ProductDto> {
     const product = Product.create(input);
-    const existing = this.repository.findProductBySku(product.sku);
-    if (existing) {
-      throw new ConflictError(`Produto com SKU '${product.sku}' já existe.`);
-    }
 
-    this.repository.runInTransaction(() => {
-      this.repository.saveProduct(product);
+    await this.repository.runInTransaction(async () => {
+      const existing = await this.repository.findProductBySku(product.sku);
+      if (existing) {
+        throw new ConflictError(`Produto com SKU '${product.sku}' já existe.`);
+      }
+
+      await this.repository.saveProduct(product);
       if (product.availableQuantity > 0) {
-        this.repository.recordMovement({
+        await this.repository.recordMovement({
           movementId: generateId('mov'),
           sku: product.sku,
           type: 'INITIAL',
@@ -57,35 +58,38 @@ export class InventoryService implements InventoryContract {
   }
 
   async getProduct(sku: string, _ctx: ExecutionContext): Promise<ProductDto | null> {
-    const product = this.repository.findProductBySku(sku.trim().toUpperCase());
+    const product = await this.repository.findProductBySku(sku.trim().toUpperCase());
     return product ? product.toProps() : null;
   }
 
   async listProducts(_ctx: ExecutionContext): Promise<ReadonlyArray<ProductDto>> {
-    return this.repository.listProducts().map((product) => product.toProps());
+    const products = await this.repository.listProducts();
+    return products.map((product) => product.toProps());
   }
 
   async adjustStock(input: AdjustStockInput, ctx: ExecutionContext): Promise<ProductDto> {
     const sku = input.sku.trim().toUpperCase();
-    const product = this.repository.findProductBySku(sku);
-    if (!product) {
-      throw new NotFoundError(`Produto '${sku}' não encontrado no estoque.`);
-    }
-
     const now = new Date().toISOString();
-    product.adjust(input.delta, now);
 
-    this.repository.runInTransaction(() => {
-      this.repository.saveProduct(product);
-      this.repository.recordMovement({
+    const product = await this.repository.runInTransaction(async () => {
+      const found = await this.repository.findProductBySku(sku);
+      if (!found) {
+        throw new NotFoundError(`Produto '${sku}' não encontrado no estoque.`);
+      }
+
+      found.adjust(input.delta, now);
+      await this.repository.saveProduct(found);
+      await this.repository.recordMovement({
         movementId: generateId('mov'),
-        sku: product.sku,
+        sku: found.sku,
         type: 'ADJUSTMENT',
         quantityDelta: input.delta,
         referenceId: null,
         reason: input.reason || 'Ajuste manual de inventário',
         createdAt: now,
       });
+
+      return found;
     });
 
     if (product.isLowStock()) {
@@ -106,12 +110,6 @@ export class InventoryService implements InventoryContract {
       throw new ValidationError('A reserva precisa conter ao menos 1 item.');
     }
 
-    // Idempotência por orderId: evita reserva duplicada em caso de retry de rede
-    const existing = this.repository.findReservationByOrderId(input.orderId);
-    if (existing) {
-      return existing;
-    }
-
     const aggregated = new Map<string, number>();
     for (const item of input.items) {
       const normalizedSku = item.sku.trim().toUpperCase();
@@ -123,21 +121,35 @@ export class InventoryService implements InventoryContract {
       aggregated.set(normalizedSku, (aggregated.get(normalizedSku) ?? 0) + item.quantity);
     }
 
+    // Ordenação determinística de SKUs evita deadlocks entre réplicas concorrentes
+    const sortedEntries = [...aggregated.entries()].sort(([a], [b]) => a.localeCompare(b));
+
     const now = new Date().toISOString();
     const lowStockProducts: Product[] = [];
 
-    const reservation = this.repository.runInTransaction(() => {
-      const reservedItems: ReservationItemDto[] = [];
-      let totalAmountCents = 0;
-
-      for (const [sku, quantity] of aggregated.entries()) {
-        const product = this.repository.findProductBySku(sku);
+    const { reservation, created } = await this.repository.runInTransaction(async () => {
+      // Adquire locks determinísticos nos SKUs antes de checar idempotência para serializar retries concorrentes
+      const lockedProducts: Array<{ product: Product; quantity: number }> = [];
+      for (const [sku, quantity] of sortedEntries) {
+        const product = await this.repository.findProductBySku(sku);
         if (!product) {
           throw new NotFoundError(`Produto '${sku}' não encontrado no estoque.`);
         }
+        lockedProducts.push({ product, quantity });
+      }
 
+      // Idempotência por orderId: evita reserva duplicada em caso de retry de rede
+      const existing = await this.repository.findReservationByOrderId(input.orderId);
+      if (existing) {
+        return { reservation: existing, created: false };
+      }
+
+      const reservedItems: ReservationItemDto[] = [];
+      let totalAmountCents = 0;
+
+      for (const { product, quantity } of lockedProducts) {
         product.reserve(quantity, now);
-        this.repository.saveProduct(product);
+        await this.repository.saveProduct(product);
 
         if (product.isLowStock()) {
           lowStockProducts.push(product);
@@ -160,10 +172,10 @@ export class InventoryService implements InventoryContract {
         createdAt: now,
       };
 
-      this.repository.saveReservation(reservationDto);
+      await this.repository.saveReservation(reservationDto);
 
       for (const item of reservedItems) {
-        this.repository.recordMovement({
+        await this.repository.recordMovement({
           movementId: generateId('mov'),
           sku: item.sku,
           type: 'RESERVE',
@@ -174,25 +186,27 @@ export class InventoryService implements InventoryContract {
         });
       }
 
-      return reservationDto;
+      return { reservation: reservationDto, created: true };
     });
 
-    await this.eventBus.publish({
-      eventId: generateId('evt'),
-      eventType: INVENTORY_EVENTS.STOCK_RESERVED,
-      sourceModule: 'inventory',
-      occurredAt: now,
-      correlationId: ctx.correlationId,
-      payload: {
-        reservationId: reservation.reservationId,
-        orderId: reservation.orderId,
-        totalAmountCents: reservation.totalAmountCents,
-        items: reservation.items,
-      },
-    });
+    if (created) {
+      await this.eventBus.publish({
+        eventId: generateId('evt'),
+        eventType: INVENTORY_EVENTS.STOCK_RESERVED,
+        sourceModule: 'inventory',
+        occurredAt: now,
+        correlationId: ctx.correlationId,
+        payload: {
+          reservationId: reservation.reservationId,
+          orderId: reservation.orderId,
+          totalAmountCents: reservation.totalAmountCents,
+          items: reservation.items,
+        },
+      });
 
-    for (const product of lowStockProducts) {
-      await this.publishLowStockAlert(product, ctx);
+      for (const product of lowStockProducts) {
+        await this.publishLowStockAlert(product, ctx);
+      }
     }
 
     return reservation;
@@ -202,30 +216,30 @@ export class InventoryService implements InventoryContract {
     reservationId: string,
     ctx: ExecutionContext,
   ): Promise<StockReservationDto> {
-    const reservation = this.repository.findReservationById(reservationId);
-    if (!reservation) {
-      throw new NotFoundError(`Reserva '${reservationId}' não encontrada.`);
-    }
-    if (reservation.status === 'CONFIRMED') {
-      return reservation;
-    }
-    if (reservation.status !== 'RESERVED') {
-      throw new DomainRuleError(
-        'INVALID_RESERVATION_TRANSITION',
-        `Não é possível confirmar reserva no status '${reservation.status}'.`,
-      );
-    }
-
     const now = new Date().toISOString();
-    this.repository.runInTransaction(() => {
+    const { updated, transitioned } = await this.repository.runInTransaction(async () => {
+      const reservation = await this.repository.findReservationById(reservationId);
+      if (!reservation) {
+        throw new NotFoundError(`Reserva '${reservationId}' não encontrada.`);
+      }
+      if (reservation.status === 'CONFIRMED') {
+        return { updated: reservation, transitioned: false };
+      }
+      if (reservation.status !== 'RESERVED') {
+        throw new DomainRuleError(
+          'INVALID_RESERVATION_TRANSITION',
+          `Não é possível confirmar reserva no status '${reservation.status}'.`,
+        );
+      }
+
       for (const item of reservation.items) {
-        const product = this.repository.findProductBySku(item.sku);
+        const product = await this.repository.findProductBySku(item.sku);
         if (!product) {
           throw new NotFoundError(`Produto '${item.sku}' não encontrado.`);
         }
         product.confirmDeduction(item.quantity, now);
-        this.repository.saveProduct(product);
-        this.repository.recordMovement({
+        await this.repository.saveProduct(product);
+        await this.repository.recordMovement({
           movementId: generateId('mov'),
           sku: item.sku,
           type: 'DEDUCT',
@@ -235,23 +249,25 @@ export class InventoryService implements InventoryContract {
           createdAt: now,
         });
       }
-      this.repository.updateReservationStatus(reservationId, 'CONFIRMED');
+      await this.repository.updateReservationStatus(reservationId, 'CONFIRMED');
+
+      return { updated: { ...reservation, status: 'CONFIRMED' as const }, transitioned: true };
     });
 
-    const updated: StockReservationDto = { ...reservation, status: 'CONFIRMED' };
-
-    await this.eventBus.publish({
-      eventId: generateId('evt'),
-      eventType: INVENTORY_EVENTS.STOCK_DEDUCTED,
-      sourceModule: 'inventory',
-      occurredAt: now,
-      correlationId: ctx.correlationId,
-      payload: {
-        reservationId: updated.reservationId,
-        orderId: updated.orderId,
-        items: updated.items,
-      },
-    });
+    if (transitioned) {
+      await this.eventBus.publish({
+        eventId: generateId('evt'),
+        eventType: INVENTORY_EVENTS.STOCK_DEDUCTED,
+        sourceModule: 'inventory',
+        occurredAt: now,
+        correlationId: ctx.correlationId,
+        payload: {
+          reservationId: updated.reservationId,
+          orderId: updated.orderId,
+          items: updated.items,
+        },
+      });
+    }
 
     return updated;
   }
@@ -261,30 +277,30 @@ export class InventoryService implements InventoryContract {
     reason: string,
     ctx: ExecutionContext,
   ): Promise<StockReservationDto> {
-    const reservation = this.repository.findReservationById(reservationId);
-    if (!reservation) {
-      throw new NotFoundError(`Reserva '${reservationId}' não encontrada.`);
-    }
-    if (reservation.status === 'RELEASED') {
-      return reservation;
-    }
-    if (reservation.status !== 'RESERVED') {
-      throw new DomainRuleError(
-        'INVALID_RESERVATION_TRANSITION',
-        `Não é possível estornar reserva no status '${reservation.status}'.`,
-      );
-    }
-
     const now = new Date().toISOString();
-    this.repository.runInTransaction(() => {
+    const { updated, transitioned } = await this.repository.runInTransaction(async () => {
+      const reservation = await this.repository.findReservationById(reservationId);
+      if (!reservation) {
+        throw new NotFoundError(`Reserva '${reservationId}' não encontrada.`);
+      }
+      if (reservation.status === 'RELEASED') {
+        return { updated: reservation, transitioned: false };
+      }
+      if (reservation.status !== 'RESERVED') {
+        throw new DomainRuleError(
+          'INVALID_RESERVATION_TRANSITION',
+          `Não é possível estornar reserva no status '${reservation.status}'.`,
+        );
+      }
+
       for (const item of reservation.items) {
-        const product = this.repository.findProductBySku(item.sku);
+        const product = await this.repository.findProductBySku(item.sku);
         if (!product) {
           throw new NotFoundError(`Produto '${item.sku}' não encontrado.`);
         }
         product.releaseReservation(item.quantity, now);
-        this.repository.saveProduct(product);
-        this.repository.recordMovement({
+        await this.repository.saveProduct(product);
+        await this.repository.recordMovement({
           movementId: generateId('mov'),
           sku: item.sku,
           type: 'RELEASE',
@@ -294,23 +310,25 @@ export class InventoryService implements InventoryContract {
           createdAt: now,
         });
       }
-      this.repository.updateReservationStatus(reservationId, 'RELEASED');
+      await this.repository.updateReservationStatus(reservationId, 'RELEASED');
+
+      return { updated: { ...reservation, status: 'RELEASED' as const }, transitioned: true };
     });
 
-    const updated: StockReservationDto = { ...reservation, status: 'RELEASED' };
-
-    await this.eventBus.publish({
-      eventId: generateId('evt'),
-      eventType: INVENTORY_EVENTS.STOCK_RELEASED,
-      sourceModule: 'inventory',
-      occurredAt: now,
-      correlationId: ctx.correlationId,
-      payload: {
-        reservationId: updated.reservationId,
-        orderId: updated.orderId,
-        reason,
-      },
-    });
+    if (transitioned) {
+      await this.eventBus.publish({
+        eventId: generateId('evt'),
+        eventType: INVENTORY_EVENTS.STOCK_RELEASED,
+        sourceModule: 'inventory',
+        occurredAt: now,
+        correlationId: ctx.correlationId,
+        payload: {
+          reservationId: updated.reservationId,
+          orderId: updated.orderId,
+          reason,
+        },
+      });
+    }
 
     return updated;
   }

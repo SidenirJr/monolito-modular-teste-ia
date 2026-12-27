@@ -1,9 +1,27 @@
-# Demonstração de Escalabilidade Independente por Domínio usando a MESMA base de código e imagem Docker.
+# Demonstração de Escalabilidade Independente por Domínio usando a MESMA base de código e imagem Docker,
+# com PostgreSQL isolado por domínio (Database-per-Module) permitindo múltiplas réplicas stateless.
 #
-# Exemplo: escalar apenas o domínio de estoque para 3 réplicas:
+# Exemplo — escalar apenas o domínio de estoque para 3 réplicas:
 #   docker compose -f docker-compose.scaled.yml up --build --scale inventory=3
+#
+# Exemplo — escalar estoque (3 réplicas) e financeiro (2 réplicas):
+#   docker compose -f docker-compose.scaled.yml up --build --scale inventory=3 --scale finance=2
 
 services:
+  postgres:
+    build:
+      context: ./docker/postgres
+    image: erp-modular-postgres:17
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - postgres_scaled_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U erp_admin -d postgres"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
   gateway:
     build: .
     ports:
@@ -14,11 +32,11 @@ services:
       ENABLED_MODULES: "gateway"
       INSTANCE_ID: "gateway-edge"
       INVENTORY_SERVICE_URL: "http://inventory:3001"
-      FINANCE_SERVICE_URL: "http://finance:3002"
+      FINANCE_SERVICE_URL: "http://finance-lb:3002"
       ORDERS_SERVICE_URL: "http://orders:3003"
     depends_on:
       - inventory
-      - finance
+      - finance-lb
       - orders
 
   inventory:
@@ -29,10 +47,11 @@ services:
       HOST: "0.0.0.0"
       PORT: "3001"
       ENABLED_MODULES: "inventory"
-      DATA_DIR: "/app/data"
+      INVENTORY_DATABASE_URL: "postgres://inventory_user:inventory_pass@postgres:5432/inventory_db"
       EVENT_PEER_URLS: "http://orders:3003"
-    volumes:
-      - inventory_data:/app/data
+    depends_on:
+      postgres:
+        condition: service_healthy
 
   finance:
     build: .
@@ -42,9 +61,24 @@ services:
       HOST: "0.0.0.0"
       PORT: "3002"
       ENABLED_MODULES: "finance"
-      DATA_DIR: "/app/data"
+      FINANCE_DATABASE_URL: "postgres://finance_user:finance_pass@postgres:5432/finance_db"
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  finance-lb:
+    image: haproxy:3.2-alpine
     volumes:
-      - finance_data:/app/data
+      - ./docker/haproxy/finance.cfg:/usr/local/etc/haproxy/haproxy.cfg:ro
+    ports:
+      - "127.0.0.1:${FINANCE_STATS_PORT:-8404}:8404"
+    depends_on:
+      - finance
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:3002/health"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
 
   orders:
     build: .
@@ -54,16 +88,16 @@ services:
       HOST: "0.0.0.0"
       PORT: "3003"
       ENABLED_MODULES: "orders"
-      DATA_DIR: "/app/data"
+      ORDERS_DATABASE_URL: "postgres://orders_user:orders_pass@postgres:5432/orders_db"
       INVENTORY_SERVICE_URL: "http://inventory:3001"
-      FINANCE_SERVICE_URL: "http://finance:3002"
-    volumes:
-      - orders_data:/app/data
+      FINANCE_SERVICE_URL: "http://finance-lb:3002"
     depends_on:
-      - inventory
-      - finance
+      postgres:
+        condition: service_healthy
+      inventory:
+        condition: service_started
+      finance-lb:
+        condition: service_healthy
 
 volumes:
-  inventory_data:
-  finance_data:
-  orders_data:
+  postgres_scaled_data:

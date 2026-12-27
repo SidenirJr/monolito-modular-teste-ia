@@ -75,7 +75,9 @@ export function createApplication(config: AppConfig): RunningApplication {
   // 1. Inicializa módulos de domínio independentes (Inventory e Finance)
   if (config.enabledModules.includes('inventory')) {
     inventoryModule = createInventoryModule({
-      dataDir: config.dataDir,
+      databaseUrl: config.databaseUrls.inventory,
+      databaseSchema: config.databaseSchema,
+      dropSchemaOnClose: config.dropSchemaOnClose,
       eventBus,
       logger,
     });
@@ -87,7 +89,9 @@ export function createApplication(config: AppConfig): RunningApplication {
 
   if (config.enabledModules.includes('finance')) {
     financeModule = createFinanceModule({
-      dataDir: config.dataDir,
+      databaseUrl: config.databaseUrls.finance,
+      databaseSchema: config.databaseSchema,
+      dropSchemaOnClose: config.dropSchemaOnClose,
       eventBus,
       logger,
     });
@@ -103,7 +107,9 @@ export function createApplication(config: AppConfig): RunningApplication {
     const financeClient = resolveFinanceContract(financeModule, config);
 
     ordersModule = createOrdersModule({
-      dataDir: config.dataDir,
+      databaseUrl: config.databaseUrls.orders,
+      databaseSchema: config.databaseSchema,
+      dropSchemaOnClose: config.dropSchemaOnClose,
       eventBus,
       logger,
       inventory: inventoryClient,
@@ -151,7 +157,7 @@ export function createApplication(config: AppConfig): RunningApplication {
       instanceId: config.instanceId,
       mode,
       enabledModules: config.enabledModules,
-      modules: activeModules.map((mod) => mod.healthCheck()),
+      modules: await Promise.all(activeModules.map((mod) => mod.healthCheck())),
     },
   }));
 
@@ -182,6 +188,8 @@ export function createApplication(config: AppConfig): RunningApplication {
     },
     transportMap,
     async start(): Promise<{ url: string; port: number }> {
+      await Promise.all(activeModules.map((mod) => mod.initialize()));
+
       const httpServer = createServer((req, res) => {
         res.setHeader('x-instance-id', config.instanceId);
         res.setHeader('x-deployment-mode', mode);
@@ -215,7 +223,7 @@ export function createApplication(config: AppConfig): RunningApplication {
         server = null;
       }
       for (const mod of activeModules) {
-        mod.close();
+        await mod.close();
       }
       logger.info('Aplicação finalizada com segurança');
     },

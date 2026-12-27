@@ -7,7 +7,7 @@
 
 Orquestrar o ciclo de vida de pedidos comerciais usando o padrão **Saga com Compensação**:
 
-1. Cria pedido `PENDING` em `orders.db`.
+1. Cria pedido `PENDING` em `orders_db`.
 2. Reserva estoque via `InventoryContract.reserveStock`.
 3. Cobra pagamento via `FinanceContract.chargeOrder`.
 4. Se aprovado → confirma baixa no estoque (`confirmReservation`), marca pedido `CONFIRMED`.
@@ -15,7 +15,7 @@ Orquestrar o ciclo de vida de pedidos comerciais usando o padrão **Saga com Com
 
 ## 2. Propriedade de Dados
 
-- **Banco exclusivo**: `<DATA_DIR>/orders.db` (criado em `index.ts`).
+- **Banco exclusivo**: PostgreSQL `orders_db` (`ORDERS_DATABASE_URL`, criado em `index.ts`).
 - **Tabela**:
   - `orders_records` (`order_id`, `customer_id`, `status`, `items_json`, `total_amount_cents`, `reservation_id`, `payment_id`, `failure_reason`)
 

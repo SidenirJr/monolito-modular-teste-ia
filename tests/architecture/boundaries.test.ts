@@ -100,9 +100,9 @@ describe('Architecture Fitness Functions (Fronteiras do Monólito Modular)', () 
     );
   });
 
-  it('camada domain/ de cada módulo deve ser pura (sem SQLite, HTTP ou dependência de application/infrastructure)', () => {
+  it('camada domain/ de cada módulo deve ser pura (sem PostgreSQL/SQLite, HTTP ou dependência de application/infrastructure)', () => {
     const violations: string[] = [];
-    const forbiddenNodeModules = new Set(['node:sqlite', 'node:http', 'node:https', 'node:net']);
+    const forbiddenModules = new Set(['pg', 'node:sqlite', 'node:http', 'node:https', 'node:net']);
 
     for (const moduleName of DOMAIN_MODULE_NAMES) {
       const domainDir = join(MODULES_DIR, moduleName, 'domain');
@@ -113,7 +113,7 @@ describe('Architecture Fitness Functions (Fronteiras do Monólito Modular)', () 
         const specifiers = extractImportSpecifiers(content);
 
         for (const specifier of specifiers) {
-          if (forbiddenNodeModules.has(specifier)) {
+          if (forbiddenModules.has(specifier)) {
             violations.push(
               `${relative(ROOT_DIR, file)} importa módulo de infra proibido: ${specifier}`,
             );
@@ -179,7 +179,7 @@ describe('Architecture Fitness Functions (Fronteiras do Monólito Modular)', () 
     );
   });
 
-  it('nenhum módulo deve abrir diretamente o arquivo .db de outro módulo', () => {
+  it('nenhum módulo deve abrir diretamente o banco de dados de outro módulo', () => {
     const violations: string[] = [];
 
     for (const moduleName of DOMAIN_MODULE_NAMES) {

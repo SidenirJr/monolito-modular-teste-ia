@@ -1,0 +1,76 @@
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: finance_db
+      POSTGRES_USER: finance_user
+      POSTGRES_PASSWORD: finance_pass
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U finance_user -d finance_db"]
+      interval: 1s
+      timeout: 3s
+      retries: 45
+
+  finance:
+    extends:
+      file: docker-compose.scaled.yml
+      service: finance
+    environment:
+      LOG_SILENT: "true"
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:3002/health').then(r => process.exit(r.ok ? 0 : 1))",
+        ]
+      interval: 3s
+      timeout: 3s
+      retries: 15
+
+  finance-lb:
+    extends:
+      file: docker-compose.scaled.yml
+      service: finance-lb
+
+  gateway:
+    build: .
+    environment:
+      HOST: "0.0.0.0"
+      PORT: "3000"
+      ENABLED_MODULES: "gateway"
+      INSTANCE_ID: "gateway-load"
+      LOG_SILENT: "true"
+      FINANCE_SERVICE_URL: "http://finance-lb:3002"
+    depends_on:
+      finance-lb:
+        condition: service_healthy
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:3000/api/finance/accounts').then(r => process.exit(r.ok ? 0 : 1))",
+        ]
+      interval: 3s
+      timeout: 3s
+      retries: 15
+
+  k6:
+    image: grafana/k6:1.6.1
+    volumes:
+      - ./tests/load:/scripts:ro
+      - ./load-results:/reports
+    environment:
+      VUS: ${VUS:-8}
+      DEPOSITS: ${DEPOSITS:-200}
+      PEAK_RPS: ${PEAK_RPS:-500}
+      STAGE: ${STAGE:-15s}
+      K6_WEB_DASHBOARD: "true"
+      K6_WEB_DASHBOARD_HOST: 0.0.0.0
+      K6_WEB_DASHBOARD_PERIOD: 1s
+    ports:
+      - "127.0.0.1:${DASHBOARD_PORT:-5665}:5665"
+    command: run /scripts/finance.js

@@ -4,6 +4,13 @@ import {
   type RunningApplication,
 } from '../../src/bootstrap/composition-root.ts';
 import { buildAppConfig } from '../../src/bootstrap/config.ts';
+import { generateId } from '../../src/shared/id.ts';
+
+function isolatedSchema(prefix = 'test_e2e'): string {
+  return `${prefix}_${generateId('s')
+    .replaceAll(/[^a-zA-Z0-9]/g, '_')
+    .toLowerCase()}`;
+}
 
 test.describe('E2E Browser — Topologias Escaladas Independentemente (Gateway + HTTP RPC)', () => {
   const runningApps: RunningApplication[] = [];
@@ -20,10 +27,12 @@ test.describe('E2E Browser — Topologias Escaladas Independentemente (Gateway +
   test('executa fluxo completo no navegador através de 4 nós isolados (Gateway + Inventory + Finance + Orders)', async ({
     page,
   }) => {
+    const schema = isolatedSchema('e2e_scaled');
     const financeApp = createApplication(
       buildAppConfig({
         port: 0,
-        dataDir: ':memory:',
+        databaseSchema: schema,
+        dropSchemaOnClose: true,
         enabledModules: 'finance',
         instanceId: 'e2e-finance-1',
         logSilent: true,
@@ -35,7 +44,8 @@ test.describe('E2E Browser — Topologias Escaladas Independentemente (Gateway +
     const inventoryApp = createApplication(
       buildAppConfig({
         port: 0,
-        dataDir: ':memory:',
+        databaseSchema: schema,
+        dropSchemaOnClose: true,
         enabledModules: 'inventory',
         instanceId: 'e2e-inventory-1',
         logSilent: true,
@@ -47,7 +57,8 @@ test.describe('E2E Browser — Topologias Escaladas Independentemente (Gateway +
     const ordersApp = createApplication(
       buildAppConfig({
         port: 0,
-        dataDir: ':memory:',
+        databaseSchema: schema,
+        dropSchemaOnClose: true,
         enabledModules: 'orders',
         instanceId: 'e2e-orders-1',
         remoteUrls: { inventory: inv.url, finance: fin.url },
@@ -60,7 +71,6 @@ test.describe('E2E Browser — Topologias Escaladas Independentemente (Gateway +
     const gatewayApp = createApplication(
       buildAppConfig({
         port: 0,
-        dataDir: ':memory:',
         enabledModules: 'gateway',
         instanceId: 'e2e-gateway-edge',
         remoteUrls: { inventory: inv.url, finance: fin.url, orders: ord.url },
@@ -115,10 +125,12 @@ test.describe('E2E Browser — Topologias Escaladas Independentemente (Gateway +
   test('executa fluxo no navegador em modo Híbrido (Inventory + Orders locais, Finance remoto)', async ({
     page,
   }) => {
+    const schema = isolatedSchema('e2e_hybrid');
     const financeApp = createApplication(
       buildAppConfig({
         port: 0,
-        dataDir: ':memory:',
+        databaseSchema: schema,
+        dropSchemaOnClose: true,
         enabledModules: 'finance',
         instanceId: 'e2e-hybrid-finance',
         logSilent: true,
@@ -130,7 +142,8 @@ test.describe('E2E Browser — Topologias Escaladas Independentemente (Gateway +
     const hybridApp = createApplication(
       buildAppConfig({
         port: 0,
-        dataDir: ':memory:',
+        databaseSchema: schema,
+        dropSchemaOnClose: true,
         enabledModules: ['inventory', 'orders'],
         instanceId: 'e2e-hybrid-core',
         remoteUrls: { finance: fin.url },

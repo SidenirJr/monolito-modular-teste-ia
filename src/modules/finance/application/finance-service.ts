@@ -32,16 +32,18 @@ export class FinanceService implements FinanceContract {
 
   async createAccount(input: CreateAccountInput, ctx: ExecutionContext): Promise<AccountDto> {
     const account = Account.create(input);
-    const existing = this.repository.findAccountByCustomerId(account.customerId);
-    if (existing) {
-      throw new ConflictError(`Conta já existe para o cliente '${account.customerId}'.`);
-    }
-
     const props = account.toProps();
-    this.repository.runInTransaction(() => {
-      this.repository.saveAccount(account);
+
+    await this.repository.runInTransaction(async () => {
+      await this.repository.lockCreation('account', account.customerId);
+      const existing = await this.repository.findAccountByCustomerId(account.customerId);
+      if (existing) {
+        throw new ConflictError(`Conta já existe para o cliente '${account.customerId}'.`);
+      }
+
+      await this.repository.saveAccount(account);
       if (props.balanceCents > 0) {
-        this.repository.recordLedgerEntry({
+        await this.repository.recordLedgerEntry({
           entryId: generateId('ldg'),
           accountId: props.accountId,
           customerId: props.customerId,
@@ -78,45 +80,48 @@ export class FinanceService implements FinanceContract {
     customerId: string,
     _ctx: ExecutionContext,
   ): Promise<AccountDto | null> {
-    const account = this.repository.findAccountByCustomerId(customerId.trim());
+    const account = await this.repository.findAccountByCustomerId(customerId.trim());
     return account ? account.toProps() : null;
   }
 
   async listAccounts(_ctx: ExecutionContext): Promise<ReadonlyArray<AccountDto>> {
-    return this.repository.listAccounts().map((account) => account.toProps());
+    const accounts = await this.repository.listAccounts();
+    return accounts.map((account) => account.toProps());
   }
 
   async deposit(input: DepositInput, ctx: ExecutionContext): Promise<AccountDto> {
     const customerId = input.customerId.trim();
-    const account = this.repository.findAccountByCustomerId(customerId);
-    if (!account) {
-      throw new NotFoundError(`Conta não encontrada para o cliente '${customerId}'.`);
-    }
+    const props = await this.repository.runInTransaction(async () => {
+      const account = await this.repository.findAccountByCustomerId(customerId);
+      if (!account) {
+        throw new NotFoundError(`Conta não encontrada para o cliente '${customerId}'.`);
+      }
 
-    const now = new Date().toISOString();
-    account.deposit(input.amountCents, now);
-    const props = account.toProps();
+      const now = new Date().toISOString();
+      account.deposit(input.amountCents, now);
+      const updatedProps = account.toProps();
 
-    this.repository.runInTransaction(() => {
-      this.repository.saveAccount(account);
-      this.repository.recordLedgerEntry({
+      await this.repository.saveAccount(account);
+      await this.repository.recordLedgerEntry({
         entryId: generateId('ldg'),
-        accountId: props.accountId,
-        customerId: props.customerId,
+        accountId: updatedProps.accountId,
+        customerId: updatedProps.customerId,
         type: 'CREDIT',
         amountCents: input.amountCents,
-        balanceAfterCents: props.balanceCents,
+        balanceAfterCents: updatedProps.balanceCents,
         referenceId: null,
         description: input.description ?? 'Depósito em conta',
         createdAt: now,
       });
+
+      return updatedProps;
     });
 
     await this.eventBus.publish({
       eventId: generateId('evt'),
       eventType: FINANCE_EVENTS.ACCOUNT_CREDITED,
       sourceModule: 'finance',
-      occurredAt: now,
+      occurredAt: props.updatedAt,
       correlationId: ctx.correlationId,
       payload: {
         accountId: props.accountId,
@@ -135,55 +140,38 @@ export class FinanceService implements FinanceContract {
     }
     assertPositiveCents(input.amountCents, 'amountCents');
 
-    // Idempotência por orderId
-    const existing = this.repository.findPaymentByOrderId(input.orderId);
-    if (existing) {
-      return existing;
-    }
-
     const customerId = input.customerId.trim();
-    const account = this.repository.findAccountByCustomerId(customerId);
-    if (!account) {
-      throw new NotFoundError(`Conta financeira não encontrada para cliente '${customerId}'.`);
-    }
+    const { payment, created } = await this.repository.runInTransaction(async () => {
+      await this.repository.lockCreation('payment', input.orderId);
+      const existing = await this.repository.findPaymentByOrderId(input.orderId);
+      if (existing) {
+        return { payment: existing, created: false };
+      }
 
-    const now = new Date().toISOString();
+      const account = await this.repository.findAccountByCustomerId(customerId);
+      if (!account) {
+        throw new NotFoundError(`Conta financeira não encontrada para cliente '${customerId}'.`);
+      }
 
-    if (!account.canAfford(input.amountCents)) {
-      const declined: PaymentDto = {
-        paymentId: generateId('pay'),
-        orderId: input.orderId,
-        customerId,
-        amountCents: input.amountCents,
-        status: 'DECLINED',
-        failureReason: `Saldo e limite insuficientes (disponível: ${account.availableFundsCents}, solicitado: ${input.amountCents})`,
-        createdAt: now,
-      };
-      this.repository.savePayment(declined);
+      const now = new Date().toISOString();
+      if (!account.canAfford(input.amountCents)) {
+        const declined: PaymentDto = {
+          paymentId: generateId('pay'),
+          orderId: input.orderId,
+          customerId,
+          amountCents: input.amountCents,
+          status: 'DECLINED',
+          failureReason: `Saldo e limite insuficientes (disponível: ${account.availableFundsCents}, solicitado: ${input.amountCents})`,
+          createdAt: now,
+        };
+        await this.repository.savePayment(declined);
+        return { payment: declined, created: true };
+      }
 
-      await this.eventBus.publish({
-        eventId: generateId('evt'),
-        eventType: FINANCE_EVENTS.PAYMENT_DECLINED,
-        sourceModule: 'finance',
-        occurredAt: now,
-        correlationId: ctx.correlationId,
-        payload: {
-          paymentId: declined.paymentId,
-          orderId: declined.orderId,
-          customerId: declined.customerId,
-          amountCents: declined.amountCents,
-          reason: declined.failureReason,
-        },
-      });
-
-      return declined;
-    }
-
-    const approved = this.repository.runInTransaction(() => {
       account.debit(input.amountCents, now);
-      this.repository.saveAccount(account);
+      await this.repository.saveAccount(account);
 
-      const payment: PaymentDto = {
+      const approved: PaymentDto = {
         paymentId: generateId('pay'),
         orderId: input.orderId,
         customerId,
@@ -192,38 +180,57 @@ export class FinanceService implements FinanceContract {
         failureReason: null,
         createdAt: now,
       };
-      this.repository.savePayment(payment);
+      await this.repository.savePayment(approved);
 
-      this.repository.recordLedgerEntry({
+      await this.repository.recordLedgerEntry({
         entryId: generateId('ldg'),
         accountId: account.accountId,
         customerId,
         type: 'DEBIT',
         amountCents: input.amountCents,
         balanceAfterCents: account.balanceCents,
-        referenceId: payment.paymentId,
+        referenceId: approved.paymentId,
         description: input.description ?? `Cobrança do pedido ${input.orderId}`,
         createdAt: now,
       });
 
-      return payment;
+      return { payment: approved, created: true };
     });
 
-    await this.eventBus.publish({
-      eventId: generateId('evt'),
-      eventType: FINANCE_EVENTS.PAYMENT_APPROVED,
-      sourceModule: 'finance',
-      occurredAt: now,
-      correlationId: ctx.correlationId,
-      payload: {
-        paymentId: approved.paymentId,
-        orderId: approved.orderId,
-        customerId: approved.customerId,
-        amountCents: approved.amountCents,
-      },
-    });
+    if (created) {
+      if (payment.status === 'DECLINED') {
+        await this.eventBus.publish({
+          eventId: generateId('evt'),
+          eventType: FINANCE_EVENTS.PAYMENT_DECLINED,
+          sourceModule: 'finance',
+          occurredAt: payment.createdAt,
+          correlationId: ctx.correlationId,
+          payload: {
+            paymentId: payment.paymentId,
+            orderId: payment.orderId,
+            customerId: payment.customerId,
+            amountCents: payment.amountCents,
+            reason: payment.failureReason,
+          },
+        });
+      } else {
+        await this.eventBus.publish({
+          eventId: generateId('evt'),
+          eventType: FINANCE_EVENTS.PAYMENT_APPROVED,
+          sourceModule: 'finance',
+          occurredAt: payment.createdAt,
+          correlationId: ctx.correlationId,
+          payload: {
+            paymentId: payment.paymentId,
+            orderId: payment.orderId,
+            customerId: payment.customerId,
+            amountCents: payment.amountCents,
+          },
+        });
+      }
+    }
 
-    return approved;
+    return payment;
   }
 
   async refundPayment(
@@ -231,33 +238,33 @@ export class FinanceService implements FinanceContract {
     reason: string,
     ctx: ExecutionContext,
   ): Promise<PaymentDto> {
-    const payment = this.repository.findPaymentById(paymentId);
-    if (!payment) {
-      throw new NotFoundError(`Pagamento '${paymentId}' não encontrado.`);
-    }
-    if (payment.status === 'REFUNDED') {
-      return payment;
-    }
-    if (payment.status !== 'APPROVED') {
-      throw new DomainRuleError(
-        'INVALID_REFUND_STATE',
-        `Apenas pagamentos APPROVED podem ser estornados (status atual: ${payment.status}).`,
-      );
-    }
+    const { refunded, refundedAt } = await this.repository.runInTransaction(async () => {
+      const payment = await this.repository.findPaymentById(paymentId);
+      if (!payment) {
+        throw new NotFoundError(`Pagamento '${paymentId}' não encontrado.`);
+      }
+      if (payment.status === 'REFUNDED') {
+        return { refunded: payment, refundedAt: null };
+      }
+      if (payment.status !== 'APPROVED') {
+        throw new DomainRuleError(
+          'INVALID_REFUND_STATE',
+          `Apenas pagamentos APPROVED podem ser estornados (status atual: ${payment.status}).`,
+        );
+      }
 
-    const account = this.repository.findAccountByCustomerId(payment.customerId);
-    if (!account) {
-      throw new NotFoundError(
-        `Conta financeira do cliente '${payment.customerId}' não encontrada.`,
-      );
-    }
+      const account = await this.repository.findAccountByCustomerId(payment.customerId);
+      if (!account) {
+        throw new NotFoundError(
+          `Conta financeira do cliente '${payment.customerId}' não encontrada.`,
+        );
+      }
 
-    const now = new Date().toISOString();
-    this.repository.runInTransaction(() => {
+      const now = new Date().toISOString();
       account.refund(payment.amountCents, now);
-      this.repository.saveAccount(account);
-      this.repository.updatePaymentStatus(payment.paymentId, 'REFUNDED');
-      this.repository.recordLedgerEntry({
+      await this.repository.saveAccount(account);
+      await this.repository.updatePaymentStatus(payment.paymentId, 'REFUNDED');
+      await this.repository.recordLedgerEntry({
         entryId: generateId('ldg'),
         accountId: account.accountId,
         customerId: payment.customerId,
@@ -268,24 +275,26 @@ export class FinanceService implements FinanceContract {
         description: reason || `Estorno do pagamento ${payment.paymentId}`,
         createdAt: now,
       });
+
+      return { refunded: { ...payment, status: 'REFUNDED' as const }, refundedAt: now };
     });
 
-    const refunded: PaymentDto = { ...payment, status: 'REFUNDED' };
-
-    await this.eventBus.publish({
-      eventId: generateId('evt'),
-      eventType: FINANCE_EVENTS.PAYMENT_REFUNDED,
-      sourceModule: 'finance',
-      occurredAt: now,
-      correlationId: ctx.correlationId,
-      payload: {
-        paymentId: refunded.paymentId,
-        orderId: refunded.orderId,
-        customerId: refunded.customerId,
-        amountCents: refunded.amountCents,
-        reason,
-      },
-    });
+    if (refundedAt) {
+      await this.eventBus.publish({
+        eventId: generateId('evt'),
+        eventType: FINANCE_EVENTS.PAYMENT_REFUNDED,
+        sourceModule: 'finance',
+        occurredAt: refundedAt,
+        correlationId: ctx.correlationId,
+        payload: {
+          paymentId: refunded.paymentId,
+          orderId: refunded.orderId,
+          customerId: refunded.customerId,
+          amountCents: refunded.amountCents,
+          reason,
+        },
+      });
+    }
 
     return refunded;
   }

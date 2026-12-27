@@ -53,9 +53,9 @@ flowchart TB
 
 ## Pré-requisitos
 
-- **Node.js 24+** (o runtime da aplicação usa TypeScript nativo, `node:sqlite`, `node:http` e `node:test` — **zero dependências de runtime**)
-- **Dependências de desenvolvimento (Quality Gate & E2E)**: `npm install` + `npx playwright install chromium` para rodar Biome (linter/formatador), TypeScript (`tsc`) e Playwright E2E
-- **Docker / Docker Compose** (opcional, para testar os containers escalados)
+- **Node.js 24+** e npm para executar o TypeScript e instalar as dependências.
+- **PostgreSQL 17** com um banco por módulo para os testes de integração, escala e E2E. O Docker Compose do projeto prepara os três bancos.
+- **Chromium** para os testes de navegador do Playwright.
 
 ---
 
@@ -64,11 +64,24 @@ flowchart TB
 ### 1. Quality Gate Completo (Linter + Formatador + Typecheck + Todos os Testes + Playwright E2E)
 
 ```bash
-# Executa todo o gate de qualidade em um único comando
+npm ci
+npx playwright install chromium
+# Se os bancos ainda não estiverem disponíveis na porta 5432
+docker compose -f docker-compose.monolith.yml up --build --wait postgres
 npm run quality
 ```
 
-Ou rode cada etapa individualmente:
+### Verificações antes do commit
+
+O `npm ci` local instala o hook de pré-commit do Husky. Ele executa `npm run check` em todo o projeto, inclusive nas alterações fora da área de stage, sem editar arquivos. Essa etapa dispensa banco e navegador.
+
+- O Biome verifica formatação e ordem dos imports. Avisos de lint, `any` explícito e imports, variáveis ou parâmetros sem uso bloqueiam o commit.
+- O TypeScript em modo estrito rejeita `any` implícito e verifica locais e parâmetros sem uso. Use o prefixo `_` em parâmetros obrigatórios que a implementação precisa ignorar.
+- Um valor recebido de uma API já tipada como `any` pode passar por essas regras. Ao receber dados externos, prefira `unknown` e valide o tipo antes de usá-los.
+
+O [GitHub Actions](./.github/workflows/ci.yml) repete a verificação em pull requests e pushes para `main` e executa a suíte completa. Para impedir merges com falhas, configure o check `quality` como obrigatório na proteção da branch.
+
+Para executar as etapas separadamente, use os comandos abaixo.
 
 ```bash
 # Qualidade de código
@@ -79,7 +92,7 @@ npm run typecheck          # Verificação estrita TypeScript (tsc --noEmit)
 # Pirâmide de testes
 npm run test:arch          # Fitness functions: valida isolamento de módulos e bancos
 npm run test:unit          # Testes unitários (domínio puro, money, config, event-bus)
-npm run test:integration   # Testes de integração (Inventory, Finance, Orders Saga + SQLite)
+npm run test:integration   # Testes de integração (Inventory, Finance, Orders Saga + PostgreSQL)
 npm run test:scaling       # Testes de escalabilidade (4 nós isolados, híbrido, multi-réplica)
 npm run test:e2e           # Testes End-to-End com Playwright (Browser Chromium + API + Escalado)
 ```
@@ -162,6 +175,12 @@ docker compose -f docker-compose.scaled.yml up --build --scale inventory=3
 ```
 
 ---
+
+## Carga pelo Gateway e balanceamento do Finance
+
+Execute `npm run load:compare` para comparar uma e três réplicas com consultas e depósitos. O laboratório cria bancos temporários e salva o comparativo em `load-results/compare-*.html`. Acompanhe [a carga no k6](http://localhost:5665) e [as réplicas no HAProxy](http://localhost:8405/) enquanto cada cenário roda.
+
+No Compose escalado, Gateway e Orders usam o HAProxy para acessar Finance. Para iniciar com três réplicas, execute `docker compose -f docker-compose.scaled.yml up -d --build --scale finance=3`. O [painel do HAProxy do ambiente escalado](http://localhost:8404/) fica disponível enquanto o serviço estiver ativo. Consulte o [guia de carga](tests/load/README.md) para ajustar os parâmetros e interpretar as métricas.
 
 ## Mapa Completo da Documentação
 

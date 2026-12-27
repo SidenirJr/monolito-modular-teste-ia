@@ -1,5 +1,6 @@
 import { createApplication } from '../src/bootstrap/composition-root.ts';
 import { buildAppConfig } from '../src/bootstrap/config.ts';
+import { generateId } from '../src/shared/id.ts';
 
 async function request(url: string, method = 'GET', body?: unknown): Promise<unknown> {
   const response = await fetch(url, {
@@ -15,10 +16,14 @@ async function run(): Promise<void> {
     '\n=== DEMO 1: MONÓLITO MODULAR UNIFICADO (1 processo, comunicação In-Process) ===\n',
   );
 
+  const schema = `demo_mono_${generateId('s')
+    .replaceAll(/[^a-zA-Z0-9]/g, '_')
+    .toLowerCase()}`;
   const app = createApplication(
     buildAppConfig({
       port: 0,
-      dataDir: ':memory:',
+      databaseSchema: schema,
+      dropSchemaOnClose: true,
       enabledModules: 'all',
       instanceId: 'demo-monolith-1',
       logSilent: true,

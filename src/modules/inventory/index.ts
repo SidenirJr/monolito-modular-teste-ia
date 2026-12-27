@@ -8,7 +8,7 @@ import {
   registerInventoryHttpRoutes,
   registerInventoryInternalRoutes,
 } from './infrastructure/http-controller.ts';
-import { SqliteInventoryRepository } from './infrastructure/sqlite-inventory-repository.ts';
+import { PostgresInventoryRepository } from './infrastructure/postgres-inventory-repository.ts';
 import type { InventoryContract } from './public/contract.ts';
 
 export interface InventoryModuleInstance extends DomainModule {
@@ -16,18 +16,28 @@ export interface InventoryModuleInstance extends DomainModule {
 }
 
 export function createInventoryModule(deps: {
-  dataDir: string;
+  databaseUrl: string;
+  databaseSchema?: string;
+  dropSchemaOnClose?: boolean;
   eventBus: EventBus;
   logger: Logger;
 }): InventoryModuleInstance {
-  const db = createModuleDatabase('inventory', { dataDir: deps.dataDir });
-  const repository = new SqliteInventoryRepository(db);
+  const db = createModuleDatabase('inventory', {
+    connectionString: deps.databaseUrl,
+    schema: deps.databaseSchema,
+    dropSchemaOnClose: deps.dropSchemaOnClose,
+  });
+  const repository = new PostgresInventoryRepository(db);
   const service = new InventoryService(repository, deps.eventBus);
   const moduleLogger = deps.logger.child({ module: 'inventory' });
 
   return {
     name: 'inventory',
     contract: service,
+    async initialize() {
+      await db.initialize();
+      await repository.migrate();
+    },
     registerRoutes(router: HttpRouter) {
       registerInventoryHttpRoutes(router, service);
     },
@@ -37,17 +47,17 @@ export function createInventoryModule(deps: {
     registerEventHandlers(_eventBus: EventBus) {
       moduleLogger.debug('Módulo inventory inicializado (sem assinaturas externas obrigatórias)');
     },
-    healthCheck() {
+    async healthCheck() {
       return {
         status: 'ok',
         module: 'inventory',
         details: {
-          productsCount: repository.countProducts(),
+          productsCount: await repository.countProducts(),
         },
       };
     },
-    close() {
-      db.close();
+    async close() {
+      await db.close();
     },
   };
 }

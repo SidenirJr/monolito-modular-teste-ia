@@ -1,5 +1,6 @@
 import { createApplication } from '../src/bootstrap/composition-root.ts';
 import { buildAppConfig } from '../src/bootstrap/config.ts';
+import { generateId } from '../src/shared/id.ts';
 
 async function request(url: string, method = 'GET', body?: unknown): Promise<unknown> {
   const response = await fetch(url, {
@@ -15,10 +16,14 @@ async function run(): Promise<void> {
     '\n=== DEMO 2: DOMÍNIOS ESCALADOS INDEPENDENTEMENTE (4 instâncias separadas, HTTP RPC + Eventos) ===\n',
   );
 
+  const schema = `demo_scaled_${generateId('s')
+    .replaceAll(/[^a-zA-Z0-9]/g, '_')
+    .toLowerCase()}`;
   const inventoryApp = createApplication(
     buildAppConfig({
       port: 0,
-      dataDir: ':memory:',
+      databaseSchema: schema,
+      dropSchemaOnClose: true,
       enabledModules: 'inventory',
       instanceId: 'inventory-node-1',
       logSilent: true,
@@ -27,7 +32,8 @@ async function run(): Promise<void> {
   const financeApp = createApplication(
     buildAppConfig({
       port: 0,
-      dataDir: ':memory:',
+      databaseSchema: schema,
+      dropSchemaOnClose: true,
       enabledModules: 'finance',
       instanceId: 'finance-node-1',
       logSilent: true,
@@ -40,7 +46,8 @@ async function run(): Promise<void> {
   const ordersApp = createApplication(
     buildAppConfig({
       port: 0,
-      dataDir: ':memory:',
+      databaseSchema: schema,
+      dropSchemaOnClose: true,
       enabledModules: 'orders',
       instanceId: 'orders-node-1',
       remoteUrls: {
@@ -55,7 +62,6 @@ async function run(): Promise<void> {
   const gatewayApp = createApplication(
     buildAppConfig({
       port: 0,
-      dataDir: ':memory:',
       enabledModules: 'gateway',
       instanceId: 'gateway-edge-1',
       remoteUrls: {
